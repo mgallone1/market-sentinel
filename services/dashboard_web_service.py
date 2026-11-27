@@ -2688,6 +2688,47 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         window.timeframeDataCache = {};
 
+        let tfFetchSeq = 0;
+
+        async function fetchPerfHistoryOnly(tf) {
+            const seq = ++tfFetchSeq;
+            const canvas = document.getElementById('perfChart');
+            if (canvas && !window.timeframeDataCache[tf]) {
+                canvas.style.opacity = '0.55';
+            }
+            try {
+                const res = await fetch(`/api/perf-history?tf=${encodeURIComponent(tf)}`, { cache: 'no-store' });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const payload = await res.json();
+                const hist = payload.perf_history || [];
+                const vars = payload.variations || (window.lastDashboardData ? window.lastDashboardData.variations : {}) || {};
+                if (window.lastDashboardData) {
+                    const cloned = Object.assign({}, window.lastDashboardData, {
+                        timeframe: tf,
+                        perf_history: hist,
+                        variations: Object.keys(vars).length ? vars : (window.lastDashboardData.variations || {})
+                    });
+                    window.timeframeDataCache[tf] = cloned;
+                    if (tf === currentTimeframe && seq === tfFetchSeq) {
+                        window.lastDashboardData = cloned;
+                        updateHeroDeltaForTimeframe(cloned.variations || {});
+                        if (hist.length > 0) {
+                            initChart(hist);
+                        }
+                    }
+                } else {
+                    fetchData();
+                }
+            } catch (e) {
+                console.error("Fast perf-history fetch error:", e);
+                fetchData();
+            } finally {
+                if (canvas && tf === currentTimeframe) {
+                    canvas.style.opacity = '1';
+                }
+            }
+        }
+
         function setTimeframe(tf) {
             const changed = currentTimeframe !== tf;
             currentTimeframe = tf;
@@ -2708,10 +2749,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
             // REATTIVITÀ ISTANTANEA (0ms): se abbiamo già i dati di questo timeframe in cache, renderizza all'istante
             if (window.timeframeDataCache[tf]) {
+                window.lastDashboardData = window.timeframeDataCache[tf];
                 renderUI(window.timeframeDataCache[tf]);
             }
-            // Sincronizza sempre in background per mantenere i dati freschi al tick
-            fetchData();
+            // Aggiorna la serie storica da SQLite in <5ms senza attendere le API esterne dei broker
+            fetchPerfHistoryOnly(tf);
         }
 
         function updateClock() {
@@ -3531,6 +3573,19 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             `;
         }
 
+        function updateHeroDeltaForTimeframe(variations) {
+            const heroDeltaEl = document.getElementById('hero-delta-display');
+            const activeVar = (variations || {})[currentTimeframe] || (variations || {})['1d'];
+            if (heroDeltaEl && activeVar) {
+                const tfLabels = { '3s': 'live', '1m': '1m', '1h': '1h', '1d': 'oggi', '1w': '1 sett.', '1M': '1 mese', 'all': 'tutto' };
+                const tfSuffix = tfLabels[currentTimeframe] || 'oggi';
+                const pctVal = typeof activeVar.delta_equity_pct === 'number' ? activeVar.delta_equity_pct : 0;
+                const pSign = pctVal >= 0 ? '+' : '';
+                heroDeltaEl.innerText = `${pSign}${pctVal.toFixed(2)}% ${tfSuffix}`;
+                heroDeltaEl.className = pctVal >= 0 ? 'val-up' : 'val-down';
+            }
+        }
+
         function renderUI(data) {
             const bybit = data.bybit || {};
             const alpaca = data.alpaca || {};
@@ -3547,16 +3602,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             renderExposureStrip('alpaca-exposure-bar', aPositions, aAcc.equity || aAcc.portfolio_value || 0, true);
 
             // Aggiorna Hero Delta Display (Apple Stocks / Trade Republic style)
-            const heroDeltaEl = document.getElementById('hero-delta-display');
-            const activeVar = variations[currentTimeframe] || variations['1d'];
-            if (heroDeltaEl && activeVar) {
-                const tfLabels = { '3s': 'live', '1m': '1m', '1h': '1h', '1d': 'oggi', '1w': '1 sett.', '1M': '1 mese', 'all': 'tutto' };
-                const tfSuffix = tfLabels[currentTimeframe] || 'oggi';
-                const pctVal = typeof activeVar.delta_equity_pct === 'number' ? activeVar.delta_equity_pct : 0;
-                const pSign = pctVal >= 0 ? '+' : '';
-                heroDeltaEl.innerText = `${pSign}${pctVal.toFixed(2)}% ${tfSuffix}`;
-                heroDeltaEl.className = pctVal >= 0 ? 'val-up' : 'val-down';
-            }
+            updateHeroDeltaForTimeframe(variations);
 
             // 1. Trading Compass & Edge Score (RENDERIZZAZIONE IMMEDIATA E PROTETTA)
             try {
@@ -5381,6 +5427,21 @@ def _build_dashboard_payload_sync(tf: str):
         "variations": s["variations"]
     }
 
+async def handle_perf_history_api(request):
+    """Restituisce in <5ms la sola serie storica del grafico da SQLite per il cambio timeframe immediato."""
+    tf = request.query.get("tf", "1d")
+    try:
+        history = await asyncio.to_thread(perf_tracker.get_timeframe_history, tf)
+        variations = (_SHARED_LIVE_STATE or {}).get("variations", {})
+        return web.json_response({
+            "timeframe": tf,
+            "perf_history": history,
+            "variations": variations,
+        })
+    except Exception as e:
+        return web.json_response({"timeframe": tf, "perf_history": [], "error": str(e)}, status=200)
+
+
 async def handle_dashboard_api(request):
     """Restituisce il payload JSON iper-reattivo in <5ms via thread pool asincrono e cache intelligente multi-timeframe."""
     global _CACHE_STORE
@@ -5469,6 +5530,7 @@ def create_web_app(bybit_svc=None, alpaca_svc=None, briefing_callback=None):
         
     app.router.add_get("/", handle_dashboard_page)
     app.router.add_get("/api/dashboard", handle_dashboard_api)
+    app.router.add_get("/api/perf-history", handle_perf_history_api)
     app.router.add_get("/api/trade-forecast", handle_trade_forecast_api)
     app.router.add_get("/api/lab/candidates", handle_lab_candidates_api)
     app.router.add_get("/health", lambda r: web.Response(text="OK"))

@@ -318,6 +318,7 @@ class TestDashboardLearningAPI(unittest.TestCase):
         self.assertIn("if (target.matches('button, a, input, select, textarea", html)
         self.assertIn("if (reqTf !== currentTimeframe || seq !== dashboardFetchSeq)", html)
         self.assertIn("suggestedMin: ySuggestedMin", html)
+        self.assertIn("/api/perf-history?tf=", html)
 
     def test_perf_tracker_timeframe_windows_and_data_dir(self):
         import sqlite3
