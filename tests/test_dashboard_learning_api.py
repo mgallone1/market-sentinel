@@ -363,6 +363,12 @@ class TestDashboardLearningAPI(unittest.TestCase):
             self.assertIn("all", vars_map)
             self.assertEqual(vars_map["all"]["delta_equity"], 4000.0)
 
+    def test_normalize_bybit_closed_side(self):
+        from services import dashboard_web_service
+        self.assertEqual(dashboard_web_service.normalize_bybit_closed_side("Sell"), "LONG")
+        self.assertEqual(dashboard_web_service.normalize_bybit_closed_side("Buy"), "SHORT")
+        self.assertEqual(dashboard_web_service.normalize_bybit_closed_side("LONG"), "LONG")
+
 
 if __name__ == "__main__":
     unittest.main()

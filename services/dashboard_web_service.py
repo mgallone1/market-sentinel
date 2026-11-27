@@ -5259,6 +5259,16 @@ def _build_learning_payload(db_path: Path, meta_gate_path: Optional[str] = None)
     }
     return payload
 
+def normalize_bybit_closed_side(closing_side: str) -> str:
+    """Bybit /v5/position/closed-pnl returns the closing order side (Sell closes LONG, Buy closes SHORT)."""
+    s = str(closing_side or "").strip().lower()
+    if s == "sell":
+        return "LONG"
+    if s == "buy":
+        return "SHORT"
+    return str(closing_side or "").strip().upper()
+
+
 def _fetch_shared_live_state_sync():
     """Interroga le API di Bybit e Alpaca memorizzando lo stato comune (wallet, posizioni, compass)."""
     global _bybit_service, _alpaca_service
@@ -5284,7 +5294,11 @@ def _fetch_shared_live_state_sync():
     try:
         b_closed_res = _bybit_service.session.get_closed_pnl(category="linear", limit=50)
         raw_closed = b_closed_res.get("result", {}).get("list", [])
-        b_closed = sorted(raw_closed, key=lambda c: int(c.get("updatedTime", 0) or 0), reverse=True)
+        b_closed = []
+        for item in sorted(raw_closed, key=lambda c: int(c.get("updatedTime", 0) or 0), reverse=True):
+            row = dict(item)
+            row["side"] = normalize_bybit_closed_side(row.get("side", ""))
+            b_closed.append(row)
         # Sincronizza i trade chiusi con il Trade Journal per estrarre lezioni e statistiche
         try:
             _trade_journal_service.sync_historical_trades_from_broker(b_closed, broker="BYBIT")
