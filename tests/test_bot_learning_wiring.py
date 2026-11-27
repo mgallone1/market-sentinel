@@ -139,6 +139,23 @@ class TestBotLearningWiring(unittest.TestCase):
             self.assertIn(res["reason"], ("TIMEMACHINE_NEG_EXPECTANCY", "TIMEMACHINE_LOW_WIN_PROB"))
             mock_rec.assert_called_once()
 
+    def test_explicit_memory_update_text_distinguishes_portfolio_followups(self):
+        self.assertFalse(
+            telegram_bot.is_explicit_memory_update_text(
+                "Dato che il mio orizzonte temporale è basso non voglio rischiare più"
+            )
+        )
+        self.assertFalse(
+            telegram_bot.is_explicit_memory_update_text(
+                "Si ma non parlo del bot di trading parlo della mia operatività di investimento"
+            )
+        )
+        self.assertTrue(
+            telegram_bot.is_explicit_memory_update_text(
+                "Ricordati che non ho un PAC attivo e aggiorna il profilo"
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

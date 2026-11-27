@@ -219,7 +219,8 @@ Sei un classificatore di intenti finanziari avanzato per un Senior Private Wealt
 
 DISTINZIONE DEGLI INTENTI:
 1. "update_memory_or_profile":
-   - TASSATIVO: Se l'utente chiede di modificare, correggere o aggiornare il piano di accumulo (PAC), la memoria del bot, la sua strategia, il suo profilo di rischio, o dice espressamente che qualcosa che il bot ricorda è sbagliato o deve essere cambiato (es. "modifica il piano di accumulo", "non ho un pac di 500 euro su momentum", "ti voglio dire che il mio pac non è così", "ricordati che...", "memorizza che...", "aggiorna la mia memoria", "il mio pac è di 300 euro", "ho tolto il pac", "cambia strategia", "non investo più in crypto").
+   - USA QUESTO INTENTO SOLO se l'utente chiede ESPLICITAMENTE di salvare, memorizzare o modificare i dati anagrafici della propria scheda o del PAC (es. "ricordati che...", "memorizza che...", "modifica il piano di accumulo a 300€", "non ho un pac", "aggiorna il profilo", "aggiorna la memoria").
+   - NON usarlo quando l'utente sta facendo una riflessione operativa sul proprio portafoglio, sul proprio orizzonte temporale, sul taglio del rischio o chiarendo la differenza tra portafoglio personale e bot di trading (es. "dato che il mio orizzonte temporale è basso non voglio rischiare più", "non parlo del bot di trading parlo della mia operatività di investimento"): quelli vanno classificati come "portfolio"!
 2. "technical_explanation":
    - Se l'utente chiede spiegazioni tecniche sui dati quantitativi, sulle probabilità percentuali, su Monte Carlo, FLD di Hurst, Z-Score, cicli o metodologie di calcolo (es. "cosa significa probabilità del 75%?", "spiegami le probabilità", "spiegami lo Z-Score", "come calcoli Monte Carlo?", "spiegami i numeri e i dati", "cosa vuol dire FLD?").
    - Se collegato al titolo discusso, indica come ticker quello attivo ({active_topic_ticker or 'il ticker dedotto'}).
@@ -231,7 +232,7 @@ DISTINZIONE DEGLI INTENTI:
 5. "update_portfolio_ticker":
    - Modifica o correzione di ticker nel portafoglio.
 6. "portfolio":
-   - Consultazione o DOMANDE DI FOLLOW-UP / RIFLESSIONI sul portafoglio complessivo o sui titoli detenuti (es. "mostrami il portafoglio", oppure "cosa ne pensi se vendo BYD?", "ha senso alleggerire?", "come ribilanciare?", "e rispetto alla mia allocazione?").
+   - Consultazione o DOMANDE DI FOLLOW-UP / RIFLESSIONI sul portafoglio personale complessivo, sui titoli/ETF detenuti, sull'orizzonte temporale o sulla riduzione del rischio degli investimenti personali (es. "mostrami il portafoglio", "cosa ne pensi se vendo BYD?", "ha senso alleggerire?", "come ribilanciare?", "dato che il mio orizzonte temporale è basso non voglio rischiare più", "non parlo del bot di trading parlo della mia operatività di investimento", "vorrei tagliare i rischi sugli etf").
 7. "market_briefing":
    - Richiesta esplicita del bollettino/briefing periodico (/briefing).
 8. "market_explanation":
@@ -632,6 +633,7 @@ LINEE GUIDA RIGOROSE:
 Sei il Chief Investment Officer (CIO) e Private Wealth Advisor personale di Michele.
 Michele ha appena consultato la diagnosi del suo portafoglio e ti sta facendo una domanda o riflessione specifica di follow-up sul da farsi.
 NON sei un bot impersonale, né devi re-inviare la tabella riassuntiva. Rispondigli direttamente in modo discorsivo, ragionato e sartoriale sui suoi numeri reali.
+DISTINZIONE OBBLIGATORIA: qui stai consigliando Michele sulla SUA operatività di investimento personale manuale (portafoglio su Trade Republic: ETF, azioni, crypto a lungo/medio/breve termine). NON confondere mai questo portafoglio personale con il modulo di trading automatico (Bybit Demo / Alpaca Paper), a meno che non lo chieda esplicitamente. Se Michele segnala un orizzonte temporale basso o la volontà di ridurre il rischio, traduci subito questa esigenza in azioni concrete e ordinate per priorità sulle sue posizioni reali sopra elencate.
 
 COMPOSIZIONE ATTUALE DEL PORTAFOGLIO DI MICHELE:
 {holdings_str}

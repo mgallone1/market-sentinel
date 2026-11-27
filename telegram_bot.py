@@ -1702,6 +1702,17 @@ async def handle_document(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except Exception:
                     pass
 
+def is_explicit_memory_update_text(text: str) -> bool:
+    """Riconosce solo richieste esplicite di salvataggio/modifica scheda profilo o PAC."""
+    lower_raw = (text or "").strip().lower()
+    explicit_markers = (
+        "ricordati che", "memorizza che", "aggiorna la memoria", "aggiorna il profilo",
+        "cambia il profilo", "modifica il pac", "il mio pac", "non ho un pac",
+        "modifica il piano", "piano di accumulo"
+    )
+    return any(k in lower_raw for k in explicit_markers)
+
+
 async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id if update.effective_user else 0
     try:
@@ -2056,14 +2067,8 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
     intent = classification.get("intent", "general_chat")
     ticker = classification.get("ticker") or active_ticker
 
-    # Controllo euristico per richieste di modifica memoria / PAC / preferenze personali
-    lower_raw = raw_text.lower()
-    is_memory_update_keyword = any(k in lower_raw for k in [
-        "ricordati", "memorizza", "piano di accumulo", "il mio pac", "modifica il pac",
-        "modifica il piano", "non ho un pac", "non è così", "fartelo ricordare",
-        "cambia il profilo", "aggiorna la memoria", "aggiorna il profilo", "ho cambiato strategia",
-        "non investo", "non considero"
-    ])
+    # Controllo euristico stretto: solo richieste esplicite di modifica memoria / PAC / scheda profilo
+    is_memory_update_keyword = is_explicit_memory_update_text(raw_text)
 
     # 1. Se l'utente chiede di modificare il PAC, correggere la memoria o aggiornare il profilo da testo
     if intent == "update_memory_or_profile" or is_memory_update_keyword:
