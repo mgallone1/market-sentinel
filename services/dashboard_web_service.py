@@ -1620,10 +1620,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
             <!-- Timeframe Selector Pills -->
             <div class="tf-pills-row mono">
-                <button class="tf-pill" id="btn-tf-3s" onclick="setTimeframe('3s')" data-tip="Live: ultimi 5 minuti in tempo reale">3S</button>
+                <button class="tf-pill active" id="btn-tf-3s" onclick="setTimeframe('3s')" data-tip="Live: ultimi 5 minuti in tempo reale">3S</button>
                 <button class="tf-pill" id="btn-tf-1m" onclick="setTimeframe('1m')" data-tip="Ultima 1 ora (campionamento al minuto)">1M</button>
                 <button class="tf-pill" id="btn-tf-1h" onclick="setTimeframe('1h')" data-tip="Ultime 48 ore (campionamento ogni 30 min)">1H</button>
-                <button class="tf-pill active" id="btn-tf-1d" onclick="setTimeframe('1d')" data-tip="Ultime 24 ore esatte (campionamento ogni 15 min)">1D</button>
+                <button class="tf-pill" id="btn-tf-1d" onclick="setTimeframe('1d')" data-tip="Ultime 24 ore esatte (campionamento ogni 15 min)">1D</button>
                 <button class="tf-pill" id="btn-tf-1w" onclick="setTimeframe('1w')" data-tip="Ultimi 7 giorni esatti (campionamento orario)">1W</button>
                 <button class="tf-pill" id="btn-tf-1M" onclick="setTimeframe('1M')" data-tip="Ultimi 30 giorni esatti (campionamento 4h)">1MO</button>
                 <button class="tf-pill" id="btn-tf-all" onclick="setTimeframe('all')" data-tip="Tutto lo storico completo registrato dal giorno 1">ALL</button>
@@ -2526,8 +2526,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <!-- JAVASCRIPT CONTROLLERS -->
     <script>
         let chartInstance = null;
-        let currentTimeframe = '1d';
-        let lastRenderedTimeframe = '1d';
+        let currentTimeframe = '3s';
+        let lastRenderedTimeframe = '3s';
         let dashboardFetchSeq = 0;
         let currentInstance = 'bybit'; // 'bybit' | 'alpaca' | 'total'
         let chartMode = 'pct'; // 'pct' | 'usd' (default: Percentuale)
