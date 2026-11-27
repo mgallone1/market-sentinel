@@ -22,14 +22,13 @@ from typing import Dict, Any, List
 import shutil
 
 def get_persistent_db_path() -> Path:
-    """Determina il percorso del database: volume persistente Railway (/app/data) con fallback locale."""
+    """Determina il percorso persistente: volume Railway (/app/data) o directory data/ locale (Oracle/VPS)."""
     mount_dir = Path("/app/data")
-    local_dir = Path(__file__).parent.parent
-    legacy_file = local_dir / "perf_history.db"
+    local_root = Path(__file__).resolve().parent.parent
+    legacy_file = local_root / "perf_history.db"
 
     if mount_dir.exists():
         persistent_file = mount_dir / "perf_history.db"
-        # Se esiste un database legacy nella root del container ma non nel volume, migralo
         if legacy_file.exists() and not persistent_file.exists():
             try:
                 shutil.copy2(legacy_file, persistent_file)
@@ -37,7 +36,17 @@ def get_persistent_db_path() -> Path:
             except Exception as e:
                 print(f"[!] Errore migrazione database su volume: {e}")
         return persistent_file
-    return legacy_file
+
+    data_dir = local_root / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    persistent_file = data_dir / "perf_history.db"
+    if legacy_file.exists() and not persistent_file.exists():
+        try:
+            shutil.copy2(legacy_file, persistent_file)
+            print(f"📦 [Storage] Migrato storico esistente in data/: {persistent_file}")
+        except Exception as e:
+            print(f"[!] Errore migrazione database su data/: {e}")
+    return persistent_file
 
 DB_PATH = get_persistent_db_path()
 
@@ -202,73 +211,81 @@ class PerfMetricsTracker:
 
     def get_timeframe_history(self, timeframe: str = "3s") -> List[Dict[str, Any]]:
         """
-        Restituisce lo storico campionato in base al timeframe selezionato:
-        - '3s': ultimi 60 punti (raw)
-        - '1m': ultimi 60 minuti (1 punto al minuto)
-        - '1h': ultime 48 ore (1 punto all'ora)
-        - '1d': ultimi 30 giorni (1 punto al giorno)
-        - '1w': ultime 12 settimane (1 punto a settimana)
-        - '1M': ultimi 12 mesi (1 punto al mese)
+        Restituisce lo storico campionato esattamente sulla finestra del timeframe selezionato:
+        - '3s': ultimi 5 minuti (tick live)
+        - '1m': ultima 1 ora (1 punto al minuto)
+        - '1h': ultime 48 ore (1 punto ogni 30 minuti)
+        - '1d': ultime 24 ore (1 giorno esatto, 1 punto ogni 15 minuti)
+        - '1w': ultimi 7 giorni (1 settimana esatta, 1 punto ogni ora)
+        - '1M': ultimi 30 giorni (1 mese esatto, 1 punto ogni 4 ore)
+        - 'all': tutto lo storico disponibile dall'inizio (campionato fino a 240 punti)
         """
-        limit_points = 60
         now_epoch = int(datetime.now(ZoneInfo("Europe/Rome")).timestamp())
 
-        # Configurazione: (step_in_secondi, finestra_temporale_massima_in_secondi)
+        # Configurazione: (step_in_secondi, finestra_temporale_secondi, max_punti)
         tf_config = {
-            "3s": (1, 300),              # Ultimi 5 minuti a tick di 3s
-            "1m": (60, 3600),            # Ultimi 60 minuti a tick di 1 minuto
-            "1h": (3600, 172800),        # Ultime 48 ore a tick di 1 ora
-            "1d": (14400, 2592000),      # Vista Giornaliera: punti ogni 4 ore
-            "1w": (43200, 7257600),      # Vista Settimanale: punti ogni 12 ore (curva ricca)
-            "1M": (86400, 31536000)      # Vista Mensile: punti giornalieri (30 punti completi)
+            "3s": (1, 300, 60),
+            "1m": (60, 3600, 60),
+            "1h": (1800, 172800, 96),
+            "1d": (900, 86400, 96),
+            "1w": (3600, 604800, 168),
+            "1M": (14400, 2592000, 180),
+            "all": (0, 0, 240),
         }
 
-        step_seconds, max_window = tf_config.get(timeframe, (1, 300))
-        min_epoch_target = now_epoch - max_window
+        step_seconds, max_window, limit_points = tf_config.get(timeframe, (1, 300, 60))
+        min_epoch_target = (now_epoch - max_window) if max_window > 0 else 0
 
         try:
             with sqlite3.connect(self.db_path) as conn:
                 conn.row_factory = sqlite3.Row
                 cursor = conn.cursor()
 
+                if timeframe == "all":
+                    cursor.execute("SELECT * FROM equity_snapshots ORDER BY epoch ASC")
+                    all_rows = cursor.fetchall()
+                    if not all_rows:
+                        return []
+                    step = max(1, len(all_rows) // limit_points)
+                    sampled = list(all_rows[::step])
+                    if all_rows[-1] not in sampled:
+                        sampled.append(all_rows[-1])
+                    return [dict(r) for r in sampled]
+
                 if step_seconds == 1:
                     cursor.execute("""
                         SELECT * FROM equity_snapshots
+                        WHERE epoch >= ?
                         ORDER BY epoch DESC
                         LIMIT ?
-                    """, (limit_points,))
+                    """, (min_epoch_target, limit_points))
                 else:
-                    # Raggruppa per bucket temporale esatto:
-                    # prende il record più recente di ciascun intervallo
                     cursor.execute(f"""
                         SELECT * FROM equity_snapshots
                         WHERE id IN (
                             SELECT MAX(id)
                             FROM equity_snapshots
+                            WHERE epoch >= ?
                             GROUP BY (epoch / {step_seconds})
                         )
                         ORDER BY epoch DESC
                         LIMIT ?
-                    """, (limit_points,))
-                
+                    """, (min_epoch_target, limit_points))
+
                 rows = cursor.fetchall()
                 results = [dict(r) for r in reversed(rows)]
-                
-                # Se per quel timeframe abbiamo meno di 2 punti storici, estendiamo la ricerca
-                # a ritroso senza il vincolo del group stretto per mostrare comunque la traiettoria
+
+                # Se nella finestra stretta ci sono < 2 punti (es. riavvio recente per 3s/1m),
+                # fallback agli ultimi 60 snapshot recenti per evitare grafici vuoti.
                 if len(results) < 2:
                     cursor.execute("""
                         SELECT * FROM equity_snapshots
-                        ORDER BY epoch ASC
-                    """)
-                    all_rows = cursor.fetchall()
-                    if all_rows:
-                        # Campiona uniformemente fino a limit_points
-                        step = max(1, len(all_rows) // limit_points)
-                        sampled = all_rows[::step]
-                        if all_rows[-1] not in sampled:
-                            sampled.append(all_rows[-1])
-                        return [dict(r) for r in sampled]
+                        ORDER BY epoch DESC
+                        LIMIT ?
+                    """, (min(limit_points, 60),))
+                    recent_rows = cursor.fetchall()
+                    if recent_rows:
+                        return [dict(r) for r in reversed(recent_rows)]
 
                 return results
         except Exception as e:
@@ -295,7 +312,8 @@ class PerfMetricsTracker:
             "1h": 3600,
             "1d": 86400,
             "1w": 604800,
-            "1M": 2592000
+            "1M": 2592000,
+            "all": None,
         }
 
         results = {}
@@ -306,19 +324,7 @@ class PerfMetricsTracker:
                 cursor = conn.cursor()
 
                 for tf_label, seconds in intervals.items():
-                    target_epoch = now_epoch - seconds
-                    
-                    # 1. Cerca il record più vicino prima o uguale a target_epoch
-                    cursor.execute("""
-                        SELECT total_equity, bybit_equity, alpaca_equity, cumulative_realized_pnl, unrealized_pnl
-                        FROM equity_snapshots
-                        WHERE epoch <= ?
-                        ORDER BY epoch DESC
-                        LIMIT 1
-                    """, (target_epoch,))
-                    row = cursor.fetchone()
-
-                    if not row:
+                    if seconds is None:
                         cursor.execute("""
                             SELECT total_equity, bybit_equity, alpaca_equity, cumulative_realized_pnl, unrealized_pnl
                             FROM equity_snapshots
@@ -326,6 +332,27 @@ class PerfMetricsTracker:
                             LIMIT 1
                         """)
                         row = cursor.fetchone()
+                    else:
+                        target_epoch = now_epoch - seconds
+
+                        # 1. Cerca il record più vicino prima o uguale a target_epoch
+                        cursor.execute("""
+                            SELECT total_equity, bybit_equity, alpaca_equity, cumulative_realized_pnl, unrealized_pnl
+                            FROM equity_snapshots
+                            WHERE epoch <= ?
+                            ORDER BY epoch DESC
+                            LIMIT 1
+                        """, (target_epoch,))
+                        row = cursor.fetchone()
+
+                        if not row:
+                            cursor.execute("""
+                                SELECT total_equity, bybit_equity, alpaca_equity, cumulative_realized_pnl, unrealized_pnl
+                                FROM equity_snapshots
+                                ORDER BY epoch ASC
+                                LIMIT 1
+                            """)
+                            row = cursor.fetchone()
 
                     if row:
                         past_eq = float(row["total_equity"])

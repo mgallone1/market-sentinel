@@ -313,6 +313,50 @@ class TestDashboardLearningAPI(unittest.TestCase):
         # Zero emojis in HTML/CSS/JS
         emojis = re.findall(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", html)
         self.assertEqual(emojis, [], f"Unexpected emojis in UI chrome: {emojis}")
+        self.assertIn('id="btn-tf-all"', html)
+
+    def test_perf_tracker_timeframe_windows_and_data_dir(self):
+        import sqlite3
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        import services.perf_metrics_tracker as pmt
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "perf_history.db"
+            tracker = pmt.PerfMetricsTracker(db_path=str(db_path))
+            now_epoch = int(datetime.now(ZoneInfo("Europe/Rome")).timestamp())
+
+            # Clear baseline rows and insert deterministic history at -10d, -3d, -12h, -1h
+            with sqlite3.connect(db_path) as conn:
+                conn.execute("DELETE FROM equity_snapshots")
+                pts = [
+                    (now_epoch - 10 * 86400, 100000.0),
+                    (now_epoch - 3 * 86400, 101000.0),
+                    (now_epoch - 12 * 3600, 102000.0),
+                    (now_epoch - 3600, 103000.0),
+                    (now_epoch - 60, 104000.0),
+                ]
+                for ep, eq in pts:
+                    conn.execute(
+                        "INSERT INTO equity_snapshots (timestamp, epoch, total_equity, bybit_equity, alpaca_equity, unrealized_pnl, cumulative_realized_pnl, cumulative_volume_usd, open_positions_count) VALUES (?, ?, ?, ?, ?, 0, 0, 0, 0)",
+                        (datetime.fromtimestamp(ep, ZoneInfo("Europe/Rome")).isoformat(), ep, eq, eq * 0.6, eq * 0.4),
+                    )
+                conn.commit()
+
+            h_1d = tracker.get_timeframe_history("1d")
+            self.assertEqual(len(h_1d), 3)
+            self.assertTrue(all(r["epoch"] >= now_epoch - 86400 for r in h_1d))
+
+            h_1w = tracker.get_timeframe_history("1w")
+            self.assertEqual(len(h_1w), 4)
+            self.assertTrue(all(r["epoch"] >= now_epoch - 604800 for r in h_1w))
+
+            h_all = tracker.get_timeframe_history("all")
+            self.assertEqual(len(h_all), 5)
+
+            vars_map = tracker.get_variations(104000.0, 0.0, 62400.0, 41600.0, 0.0)
+            self.assertIn("all", vars_map)
+            self.assertEqual(vars_map["all"]["delta_equity"], 4000.0)
 
 
 if __name__ == "__main__":

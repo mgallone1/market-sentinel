@@ -1620,12 +1620,13 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
             <!-- Timeframe Selector Pills -->
             <div class="tf-pills-row mono">
-                <button class="tf-pill active" id="btn-tf-3s" onclick="setTimeframe('3s')">3S</button>
-                <button class="tf-pill" id="btn-tf-1m" onclick="setTimeframe('1m')">1M</button>
-                <button class="tf-pill" id="btn-tf-1h" onclick="setTimeframe('1h')">1H</button>
-                <button class="tf-pill" id="btn-tf-1d" onclick="setTimeframe('1d')">1D</button>
-                <button class="tf-pill" id="btn-tf-1w" onclick="setTimeframe('1w')">1W</button>
-                <button class="tf-pill" id="btn-tf-1M" onclick="setTimeframe('1M')">1MO</button>
+                <button class="tf-pill active" id="btn-tf-3s" onclick="setTimeframe('3s')" data-tip="Live: ultimi 5 minuti in tempo reale">3S</button>
+                <button class="tf-pill" id="btn-tf-1m" onclick="setTimeframe('1m')" data-tip="Ultima 1 ora (campionamento al minuto)">1M</button>
+                <button class="tf-pill" id="btn-tf-1h" onclick="setTimeframe('1h')" data-tip="Ultime 48 ore (campionamento ogni 30 min)">1H</button>
+                <button class="tf-pill" id="btn-tf-1d" onclick="setTimeframe('1d')" data-tip="Ultime 24 ore esatte (campionamento ogni 15 min)">1D</button>
+                <button class="tf-pill" id="btn-tf-1w" onclick="setTimeframe('1w')" data-tip="Ultimi 7 giorni esatti (campionamento orario)">1W</button>
+                <button class="tf-pill" id="btn-tf-1M" onclick="setTimeframe('1M')" data-tip="Ultimi 30 giorni esatti (campionamento 4h)">1MO</button>
+                <button class="tf-pill" id="btn-tf-all" onclick="setTimeframe('all')" data-tip="Tutto lo storico completo registrato dal giorno 1">ALL</button>
             </div>
 
             <!-- HUD Informazioni Live Chart -->
@@ -2177,7 +2178,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     <strong>• Bybit Crypto (Blu Elettrico):</strong> Opera 24/7 (weekend compreso) sui futures liquidi (BTC, ETH, SOL, LINK, AVAX, XRP). Metriche sotto il grafico: Volume, PnL Chiuso, Win Rate e Trade Medio.<br>
                     <strong>• Alpaca Wall St (Oro / Ambra):</strong> Opera dal lunedì al venerdì (15:30 - 22:00 CET) sulle azioni USA (NYSE/NASDAQ). Metriche dedicate: Valore Titoli, Buying Power Cash, Titoli Aperti e Stato Mercato.<br>
                     <strong>• Consolidato (Viola):</strong> Panoramica globale combinata di entrambi i broker ($263k+).<br>
-                    <strong>• Timeframe (3S, 1M, 1H, 1D, 1W, 1MO):</strong> Dal micro-tick in tempo reale fino all'orizzonte mensile.<br>
+                    <strong>• Timeframe (3S, 1M, 1H, 1D, 1W, 1MO, ALL):</strong> Dal micro-tick live (5 min) fino a 1 giorno (24h), 1 settimana (7gg), 1 mese (30gg) e tutto lo storico completo continuo (<code>ALL</code>).<br>
                     <strong>• Zoom su iPhone:</strong> Trascina per scorrere nel tempo, clicca <code>RESET ZOOM</code> per ripristinare.
                 </div>
             </div>
@@ -2687,7 +2688,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         function setTimeframe(tf) {
             currentTimeframe = tf;
-            ['3s', '1m', '1h', '1d', '1w', '1M'].forEach(t => {
+            ['3s', '1m', '1h', '1d', '1w', '1M', 'all'].forEach(t => {
                 const btn = document.getElementById('btn-tf-' + t);
                 if (btn) btn.classList.toggle('active', t === tf);
                 const card = document.getElementById('card-tf-' + t);
@@ -2953,7 +2954,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
                 const labels = snapshots.map(s => {
                     const d = new Date(s.epoch * 1000);
-                    if (currentTimeframe === '1d' || currentTimeframe === '1w' || currentTimeframe === '1M') {
+                    if (currentTimeframe === '1M' || currentTimeframe === 'all') {
+                        return d.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' });
+                    }
+                    if (currentTimeframe === '1d' || currentTimeframe === '1w') {
                         return d.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
                     }
                     return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: (currentTimeframe === '3s' ? '2-digit' : undefined) });
@@ -3247,7 +3251,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             x: {
                                 display: true,
                                 grid: { display: false },
-                                ticks: { color: tickColor, font: { family: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif', size: 9 }, maxTicksLimit: 5 }
+                                ticks: { color: tickColor, font: { family: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif', size: 9 }, autoSkip: true, maxTicksLimit: 6 }
                             },
                             y: {
                                 position: 'right',
@@ -3491,13 +3495,15 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             renderExposureStrip('bybit-exposure-bar', bPositions, bWallet.total_equity || bWallet.wallet_balance || 0, false);
             renderExposureStrip('alpaca-exposure-bar', aPositions, aAcc.equity || aAcc.portfolio_value || 0, true);
 
-            // Aggiorna Hero Delta Display (Apple Stocks style)
+            // Aggiorna Hero Delta Display (Apple Stocks / Trade Republic style)
             const heroDeltaEl = document.getElementById('hero-delta-display');
-            if (heroDeltaEl && variations['1d']) {
-                const d1d = variations['1d'];
-                const pctVal = typeof d1d.delta_equity_pct === 'number' ? d1d.delta_equity_pct : 0;
+            const activeVar = variations[currentTimeframe] || variations['1d'];
+            if (heroDeltaEl && activeVar) {
+                const tfLabels = { '3s': 'live', '1m': '1m', '1h': '1h', '1d': 'oggi', '1w': '1 sett.', '1M': '1 mese', 'all': 'tutto' };
+                const tfSuffix = tfLabels[currentTimeframe] || 'oggi';
+                const pctVal = typeof activeVar.delta_equity_pct === 'number' ? activeVar.delta_equity_pct : 0;
                 const pSign = pctVal >= 0 ? '+' : '';
-                heroDeltaEl.innerText = `${pSign}${pctVal.toFixed(2)}% oggi`;
+                heroDeltaEl.innerText = `${pSign}${pctVal.toFixed(2)}% ${tfSuffix}`;
                 heroDeltaEl.className = pctVal >= 0 ? 'val-up' : 'val-down';
             }
 

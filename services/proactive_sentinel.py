@@ -29,7 +29,14 @@ logger = logging.getLogger(__name__)
 import json
 import os
 
-SENTINEL_STATE_FILE = "/app/data/sentinel_state.json" if os.path.exists("/app/data") else os.path.join(os.path.dirname(os.path.dirname(__file__)), "sentinel_state.json")
+def _get_sentinel_state_file() -> str:
+    if os.path.exists("/app/data"):
+        return "/app/data/sentinel_state.json"
+    data_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data")
+    os.makedirs(data_dir, exist_ok=True)
+    return os.path.join(data_dir, "sentinel_state.json")
+
+SENTINEL_STATE_FILE = _get_sentinel_state_file()
 
 def _load_sentinel_state() -> dict:
     try:
