@@ -314,6 +314,10 @@ class TestDashboardLearningAPI(unittest.TestCase):
         emojis = re.findall(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]", html)
         self.assertEqual(emojis, [], f"Unexpected emojis in UI chrome: {emojis}")
         self.assertIn('id="btn-tf-all"', html)
+        self.assertIn("let currentTimeframe = '1d';", html)
+        self.assertIn("if (target.matches('button, a, input, select, textarea", html)
+        self.assertIn("if (reqTf !== currentTimeframe || seq !== dashboardFetchSeq)", html)
+        self.assertIn("suggestedMin: ySuggestedMin", html)
 
     def test_perf_tracker_timeframe_windows_and_data_dir(self):
         import sqlite3

@@ -1620,10 +1620,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
             <!-- Timeframe Selector Pills -->
             <div class="tf-pills-row mono">
-                <button class="tf-pill active" id="btn-tf-3s" onclick="setTimeframe('3s')" data-tip="Live: ultimi 5 minuti in tempo reale">3S</button>
+                <button class="tf-pill" id="btn-tf-3s" onclick="setTimeframe('3s')" data-tip="Live: ultimi 5 minuti in tempo reale">3S</button>
                 <button class="tf-pill" id="btn-tf-1m" onclick="setTimeframe('1m')" data-tip="Ultima 1 ora (campionamento al minuto)">1M</button>
                 <button class="tf-pill" id="btn-tf-1h" onclick="setTimeframe('1h')" data-tip="Ultime 48 ore (campionamento ogni 30 min)">1H</button>
-                <button class="tf-pill" id="btn-tf-1d" onclick="setTimeframe('1d')" data-tip="Ultime 24 ore esatte (campionamento ogni 15 min)">1D</button>
+                <button class="tf-pill active" id="btn-tf-1d" onclick="setTimeframe('1d')" data-tip="Ultime 24 ore esatte (campionamento ogni 15 min)">1D</button>
                 <button class="tf-pill" id="btn-tf-1w" onclick="setTimeframe('1w')" data-tip="Ultimi 7 giorni esatti (campionamento orario)">1W</button>
                 <button class="tf-pill" id="btn-tf-1M" onclick="setTimeframe('1M')" data-tip="Ultimi 30 giorni esatti (campionamento 4h)">1MO</button>
                 <button class="tf-pill" id="btn-tf-all" onclick="setTimeframe('all')" data-tip="Tutto lo storico completo registrato dal giorno 1">ALL</button>
@@ -2526,7 +2526,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <!-- JAVASCRIPT CONTROLLERS -->
     <script>
         let chartInstance = null;
-        let currentTimeframe = '3s';
+        let currentTimeframe = '1d';
+        let lastRenderedTimeframe = '1d';
+        let dashboardFetchSeq = 0;
         let currentInstance = 'bybit'; // 'bybit' | 'alpaca' | 'total'
         let chartMode = 'pct'; // 'pct' | 'usd' (default: Percentuale)
         let chartMetric = 'pnl'; // 'pnl' | 'wallet' (default: PnL Operativo)
@@ -2687,6 +2689,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         window.timeframeDataCache = {};
 
         function setTimeframe(tf) {
+            const changed = currentTimeframe !== tf;
             currentTimeframe = tf;
             ['3s', '1m', '1h', '1d', '1w', '1M', 'all'].forEach(t => {
                 const btn = document.getElementById('btn-tf-' + t);
@@ -2694,6 +2697,14 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 const card = document.getElementById('card-tf-' + t);
                 if (card) card.classList.toggle('active', t === tf);
             });
+
+            if (changed && chartInstance) {
+                if (typeof chartInstance.resetZoom === 'function') {
+                    try { chartInstance.resetZoom('none'); } catch (_) {}
+                }
+                const rBtn = document.getElementById('btn-reset-zoom');
+                if (rBtn) rBtn.style.display = 'none';
+            }
 
             // REATTIVITÀ ISTANTANEA (0ms): se abbiamo già i dati di questo timeframe in cache, renderizza all'istante
             if (window.timeframeDataCache[tf]) {
@@ -3115,7 +3126,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     gradient.addColorStop(1, `rgba(${mainRgb}, 0.00)`);
                 }
 
+                // Calcolo span asse Y per evitare linea spiaccicata o tick identici
+                const yValidVals = equity.filter(v => typeof v === 'number' && !isNaN(v));
+                const yMinVal = yValidVals.length ? Math.min(...yValidVals) : 0;
+                const yMaxVal = yValidVals.length ? Math.max(...yValidVals) : 0;
+                const ySpan = yMaxVal - yMinVal;
+                const yFlatPad = chartMode === 'pct' ? 0.10 : (chartMetric === 'pnl' ? 10 : Math.max(50, Math.abs(yMinVal) * 0.001));
+                const ySuggestedMin = ySpan === 0 ? (yMinVal - yFlatPad) : undefined;
+                const ySuggestedMax = ySpan === 0 ? (yMaxVal + yFlatPad) : undefined;
+
                 if (chartInstance) {
+                    const tfChanged = lastRenderedTimeframe !== currentTimeframe;
+                    lastRenderedTimeframe = currentTimeframe;
                     chartInstance.data.labels = labels;
                     chartInstance.data.datasets[0].data = equity;
                     chartInstance.data.datasets[0].label = labelName;
@@ -3128,9 +3150,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     chartInstance.data.datasets[2].label = pnlName;
                     chartInstance.data.datasets[2].borderColor = pnlColor;
                     chartInstance.options.scales.y.ticks.color = lineColor;
+                    chartInstance.options.scales.y.suggestedMin = ySuggestedMin;
+                    chartInstance.options.scales.y.suggestedMax = ySuggestedMax;
+                    chartInstance.options.scales.y.ticks.callback = function(val) {
+                        if (chartMode === 'pct') {
+                            const decimals = ySpan < 0.5 ? 2 : 1;
+                            return (val >= 0 ? '+' : '') + val.toFixed(decimals) + '%';
+                        }
+                        if (Math.abs(val) >= 10000) {
+                            return ySpan < 2000 ? ('$' + (val / 1000).toFixed(2) + 'k') : ('$' + (val / 1000).toFixed(1) + 'k');
+                        }
+                        return '$' + val.toFixed(0);
+                    };
+                    if (tfChanged && typeof chartInstance.resetZoom === 'function') {
+                        try { chartInstance.resetZoom('none'); } catch (_) {}
+                    }
                     chartInstance.update('none');
                     return;
                 }
+                lastRenderedTimeframe = currentTimeframe;
 
                 setTimeout(setupChartScrubbing, 50);
                 chartInstance = new Chart(ctx, {
@@ -3255,15 +3293,22 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             },
                             y: {
                                 position: 'right',
+                                grace: '5%',
+                                suggestedMin: ySuggestedMin,
+                                suggestedMax: ySuggestedMax,
                                 grid: { color: isDark ? 'rgba(255, 255, 255, 0.04)' : 'rgba(0, 0, 0, 0.04)' },
                                 ticks: {
                                     color: tickColor,
                                     font: { family: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif', size: 9 },
                                     callback: function(val) {
                                         if (chartMode === 'pct') {
-                                            return (val >= 0 ? '+' : '') + val.toFixed(1) + '%';
+                                            const decimals = ySpan < 0.5 ? 2 : 1;
+                                            return (val >= 0 ? '+' : '') + val.toFixed(decimals) + '%';
                                         }
-                                        return '$' + (val / 1000).toFixed(1) + 'k';
+                                        if (Math.abs(val) >= 10000) {
+                                            return ySpan < 2000 ? ('$' + (val / 1000).toFixed(2) + 'k') : ('$' + (val / 1000).toFixed(1) + 'k');
+                                        }
+                                        return '$' + val.toFixed(0);
                                     }
                                 }
                             },
@@ -3291,20 +3336,26 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         let consecutiveErrors = 0;
 
         async function fetchData() {
+            const reqTf = currentTimeframe;
+            const seq = ++dashboardFetchSeq;
             try {
                 const controller = new AbortController();
                 const timeoutId = setTimeout(() => controller.abort(), 8000);
-                const res = await fetch(`/api/dashboard?tf=${currentTimeframe}`, { cache: 'no-store', signal: controller.signal });
+                const res = await fetch(`/api/dashboard?tf=${reqTf}`, { cache: 'no-store', signal: controller.signal });
                 clearTimeout(timeoutId);
                 
                 if (!res.ok) throw new Error('HTTP ' + res.status);
                 const data = await res.json();
+                window.timeframeDataCache[reqTf] = data;
+                if (reqTf !== currentTimeframe || seq !== dashboardFetchSeq) {
+                    return;
+                }
                 window.lastDashboardData = data;
-                window.timeframeDataCache[currentTimeframe] = data;
                 renderUI(data);
                 consecutiveErrors = 0;
                 (document.querySelector('.nav-pulse-dot') || document.querySelector('.status-dot')).style.background = 'var(--green)';
             } catch (e) {
+                if (reqTf !== currentTimeframe || seq !== dashboardFetchSeq) return;
                 console.error("Dashboard sync error:", e);
                 consecutiveErrors++;
                 (document.querySelector('.nav-pulse-dot') || document.querySelector('.status-dot')).style.background = 'var(--red)';
@@ -4819,14 +4870,19 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         }
 
         document.addEventListener('DOMContentLoaded', () => {
-            // Intercetta in capture phase i badge [data-tip] dentro row cliccabili e tutti i [data-tip] su mobile
+            // Intercetta in capture phase SOLO elementi informativi [data-tip] non interattivi su mobile;
+            // bottoni/tab/link con data-tip devono sempre eseguire la propria azione senza blocco.
             document.body.addEventListener('click', (e) => {
                 const target = e.target.closest('[data-tip]');
-                if (target && (window.innerWidth <= 768 || window.matchMedia('(hover: none)').matches)) {
+                if (!target) return;
+                if (target.matches('button, a, input, select, textarea, [role="button"], [onclick], .tf-pill, .apple-segment-item, .nav-item, .tab-btn, .layer-btn')) {
+                    return;
+                }
+                if (window.innerWidth <= 768 || window.matchMedia('(hover: none)').matches) {
                     const tipText = target.getAttribute('data-tip');
                     if (tipText) {
-                        e.stopPropagation();
                         if (target.classList.contains('trade-guard')) {
+                            e.stopPropagation();
                             e.preventDefault();
                         }
                         showMobileToast(tipText);
