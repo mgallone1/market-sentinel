@@ -2182,7 +2182,6 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
 
-        supabase_svc.log_message(user_id, "user", raw_text)
         supabase_svc.log_message(user_id, "assistant", explanation)
         await send_safe_text(update, explanation, reply_markup=reply_markup)
         return
@@ -2216,15 +2215,21 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
             new_sym = str(rep.get("new_ticker", "")).upper()
             resolved_new = resolve_ticker(new_sym) or (new_sym + ".DE" if not "." in new_sym and not "-" in new_sym else new_sym)
             
+            existing_tickers = {str(p.get("ticker", "")).upper(): p.get("id") for p in user_portfolio}
             for pos in user_portfolio:
                 if old_val in pos["ticker"].upper() or old_val in pos.get("asset_name", "").upper():
                     if supabase_svc.client:
-                        fund_info = MarketDataService.get_ticker_fundamentals(resolved_new)
-                        new_name = fund_info.get("short_name") or resolved_new
-                        supabase_svc.client.table("finance_portfolio").update({
-                            "ticker": resolved_new,
-                            "asset_name": new_name
-                        }).eq("id", pos["id"]).execute()
+                        other_id = existing_tickers.get(resolved_new.upper())
+                        if other_id and other_id != pos["id"]:
+                            # Evita collisione unique_user_ticker rimuovendo il vecchio duplicato
+                            supabase_svc.client.table("finance_portfolio").delete().eq("id", pos["id"]).execute()
+                        else:
+                            fund_info = MarketDataService.get_ticker_fundamentals(resolved_new)
+                            new_name = fund_info.get("short_name") or resolved_new
+                            supabase_svc.client.table("finance_portfolio").update({
+                                "ticker": resolved_new,
+                                "asset_name": new_name
+                            }).eq("id", pos["id"]).execute()
 
         await update.message.reply_text("✅ *Ho aggiornato e corretto i ticker nel tuo portafoglio! Ecco la nuova situazione ricalcolata:*", parse_mode="Markdown")
         await portfolio_cmd(update, context)
@@ -2300,7 +2305,6 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
             "total_current": total_current,
             "timestamp": time.time()
         }
-        supabase_svc.log_message(user_id, "user", raw_text)
         supabase_svc.log_message(user_id, "assistant", consultation)
         await send_safe_text(update, consultation, reply_markup=reply_markup)
         return
@@ -2356,7 +2360,6 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
 
-        supabase_svc.log_message(user_id, "user", raw_text)
         supabase_svc.log_message(user_id, "assistant", tech_explanation)
         await send_safe_text(update, tech_explanation, reply_markup=reply_markup)
         return
@@ -2583,7 +2586,6 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
                     ]
                 ]
                 reply_markup = InlineKeyboardMarkup(keyboard)
-                supabase_svc.log_message(user_id, "user", raw_text)
                 supabase_svc.log_message(user_id, "assistant", ai_answer)
                 await send_safe_text(update, ai_answer, reply_markup=reply_markup)
             else:

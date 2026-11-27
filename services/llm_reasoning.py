@@ -230,7 +230,7 @@ DISTINZIONE DEGLI INTENTI:
 4. "opportunities":
    - Richiesta di migliori occasioni, titoli a sconto statistico, idee operative.
 5. "update_portfolio_ticker":
-   - Modifica o correzione di ticker nel portafoglio.
+   - SOLO se l'utente chiede ESPLICITAMENTE di sostituire/rinominare un ticker con un altro (es. "cambia EUNL in XDWD", "sostituisci IWMO con XDEM"). NON usarlo se l'utente dice "su BYD non sono a 0 controlla meglio" o segnala un prezzo/P&L errato (quello è "portfolio").
 6. "portfolio":
    - Consultazione o DOMANDE DI FOLLOW-UP / RIFLESSIONI sul portafoglio personale complessivo, sui titoli/ETF detenuti, sull'orizzonte temporale o sulla riduzione del rischio degli investimenti personali (es. "mostrami il portafoglio", "cosa ne pensi se vendo BYD?", "ha senso alleggerire?", "come ribilanciare?", "dato che il mio orizzonte temporale è basso non voglio rischiare più", "non parlo del bot di trading parlo della mia operatività di investimento", "vorrei tagliare i rischi sugli etf").
 7. "market_briefing":
@@ -612,14 +612,38 @@ LINEE GUIDA RIGOROSE:
             return ""
 
         now_str = self._get_current_time_str()
-        items_summary = []
+        equity_items, crypto_items = [], []
+        equity_val, equity_inv, crypto_val, crypto_inv = 0.0, 0.0, 0.0, 0.0
+        unquoted = []
         for p in portfolio_items:
-            items_summary.append(
+            tkr = str(p.get('ticker', '')).upper()
+            val = float(p.get('current_val', 0.0) or 0.0)
+            inv = float(p.get('invested_val', 0.0) or (float(p.get('shares', 0.0) or 0.0) * float(p.get('pmc', 0.0) or 0.0)))
+            px = float(p.get('current_price_eur', 0.0) or 0.0)
+            line = (
                 f"• {p['asset_name']} ({p['ticker']}): Peso {p.get('weight_pct', 0.0):.1f}% | "
-                f"Controvalore {p.get('current_val', 0.0):.2f} € | PMC {p.get('pmc', 0.0):.2f} € | "
-                f"Prezzo Attuale {p.get('current_price_eur', 0.0):.2f} € | P&L {p.get('pnl_eur', 0.0):+.2f} € ({p.get('pnl_pct', 0.0):+.2f}%)"
+                f"Controvalore {val:.2f} € | PMC {p.get('pmc', 0.0):.2f} € | "
+                f"Prezzo Attuale {px:.2f} € | P&L {p.get('pnl_eur', 0.0):+.2f} € ({p.get('pnl_pct', 0.0):+.2f}%)"
             )
-        holdings_str = "\n".join(items_summary)
+            if px <= 0:
+                unquoted.append(p['ticker'])
+            if any(c in tkr for c in ("-EUR", "-USD", "BTC", "ETH", "SOL", "ADA", "XRP", "LINK", "DOGE")):
+                crypto_items.append(line)
+                crypto_val += val
+                crypto_inv += inv
+            else:
+                equity_items.append(line)
+                equity_val += val
+                equity_inv += inv
+
+        holdings_str = (
+            f"[AZIONI & ETF — Subtotale Valore: {equity_val:.2f} € (Investito: {equity_inv:.2f} €)]\n"
+            + ("\n".join(equity_items) if equity_items else "• Nessuna posizione azionaria/ETF")
+            + f"\n\n[CRYPTO REGISTRATE — Subtotale Valore: {crypto_val:.2f} € (Investito: {crypto_inv:.2f} €)]\n"
+            + ("\n".join(crypto_items) if crypto_items else "• Nessuna posizione crypto")
+        )
+        if unquoted:
+            holdings_str += f"\n\n[ATTENZIONE TICKER SENZA QUOTAZIONE LIVE]: {', '.join(unquoted)}"
         tot_pnl_eur = total_current - total_invested
         tot_pnl_pct = ((total_current - total_invested) / total_invested) * 100 if total_invested > 0 else 0.0
 
@@ -628,18 +652,24 @@ LINEE GUIDA RIGOROSE:
         if user_profile.get('pac_details'):
             pac_str += f" ({user_profile.get('pac_details')})"
 
+        mem_block = f"\nCONTESTO CONVERSAZIONE RECENTE E VINCOLI ESPRESSI DA MICHELE:\n{memory_context}\n" if memory_context else ""
+
         prompt = f"""
 [CONTESTO DI SISTEMA INTERNO: Anno e data attuale {now_str}. Usalo SOLO come ancoraggio temporale contro allucinazioni sul passato. VIETATO ASSOLUTO iniziare recitando la data o convenevoli!]
 Sei il Chief Investment Officer (CIO) e Private Wealth Advisor personale di Michele.
 Michele ha appena consultato la diagnosi del suo portafoglio e ti sta facendo una domanda o riflessione specifica di follow-up sul da farsi.
 NON sei un bot impersonale, né devi re-inviare la tabella riassuntiva. Rispondigli direttamente in modo discorsivo, ragionato e sartoriale sui suoi numeri reali.
-DISTINZIONE OBBLIGATORIA: qui stai consigliando Michele sulla SUA operatività di investimento personale manuale (portafoglio su Trade Republic: ETF, azioni, crypto a lungo/medio/breve termine). NON confondere mai questo portafoglio personale con il modulo di trading automatico (Bybit Demo / Alpaca Paper), a meno che non lo chieda esplicitamente. Se Michele segnala un orizzonte temporale basso o la volontà di ridurre il rischio, traduci subito questa esigenza in azioni concrete e ordinate per priorità sulle sue posizioni reali sopra elencate.
+DISTINZIONE OBBLIGATORIA:
+1. Qui stai consigliando Michele sulla SUA operatività di investimento personale manuale (Trade Republic), NON sul trading bot automatico (Bybit Demo / Alpaca Paper).
+2. RISPETTA TASSATIVAMENTE i vincoli espressi da Michele nella conversazione recente: se ha chiesto di escludere le crypto e tenere conto solo dell'azionario/ETF, NON proporre di vendere crypto e concentra tutta l'analisi su Azioni & ETF!
+3. NON inventare mai dati non presenti (es. liquidità ferma inesistente): se il totale differisce, spiega chiaramente la divisione tra Subtotale Azioni/ETF e Subtotale Crypto o eventuali ticker senza quotazione live.
+4. Se chiede orari di operatività su ETF europei (es. XDWD.DE, XDEM.DE) o azioni su Trade Republic: indica gli orari reali Xetra (09:00–17:30 CET, migliore liquidità/spread) rispetto all'orario esteso Lang & Schwarz (07:30–23:00 CET) e apertura USA (15:30–22:00 CET).
 
 COMPOSIZIONE ATTUALE DEL PORTAFOGLIO DI MICHELE:
 {holdings_str}
-- Capitale Investito: {total_invested:.2f} € | Valore Attuale: {total_current:.2f} € | P&L Totale: {tot_pnl_eur:+.2f} € ({tot_pnl_pct:+.2f}%)
+- Totale Complessivo Registrato: Investito {total_invested:.2f} € | Valore Attuale {total_current:.2f} € | P&L Totale {tot_pnl_eur:+.2f} € ({tot_pnl_pct:+.2f}%)
 - Profilo: PAC {pac_str} | Orizzonte {user_profile.get('horizon', 'Lungo termine')} | Broker: {user_profile.get('broker', 'Trade Republic')}
-
+{mem_block}
 DIAGNOSI APPENA FORNITA:
 {last_diagnosis_summary or "Diagnosi generale asset allocation"}
 
