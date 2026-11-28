@@ -3136,17 +3136,47 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         pnl = snapshots.map(s => 0);
                         pnlName = 'Benchmark Flat ($)';
                     } else if (currentInstance === 'bybit') {
-                        // Per Bybit: variazione Net Trading PnL relativa all'inizio della finestra selezionata (parte da 0)
-                        const baseNet = (snapshots[0].cumulative_realized_pnl || 0) + (snapshots[0].unrealized_pnl || 0);
-                        const baseClosed = snapshots[0].cumulative_realized_pnl || 0;
+                        // Per Bybit: ricostruisce la curva reale dai trade chiusi dentro il periodo (evita il salto finto della finestra a 50 trade)
+                        const startEp = snapshots[0].epoch || 0;
+                        const bClosed = (window.lastDashboardData && window.lastDashboardData.bybit && Array.isArray(window.lastDashboardData.bybit.closed))
+                            ? window.lastDashboardData.bybit.closed
+                            : [];
+                        const closedInWindow = bClosed
+                            .map(t => ({
+                                ep: (parseInt(t.updatedTime || 0, 10) || 0) / 1000,
+                                pnl: parseFloat(t.closedPnl || 0) || 0,
+                            }))
+                            .filter(t => t.ep > startEp)
+                            .sort((a, b) => a.ep - b.ep);
+
+                        let realizedSeries = [];
+                        if (closedInWindow.length > 0) {
+                            let cIdx = 0;
+                            let runSum = 0;
+                            for (const s of snapshots) {
+                                const ep = s.epoch || 0;
+                                while (cIdx < closedInWindow.length && closedInWindow[cIdx].ep <= ep) {
+                                    runSum += closedInWindow[cIdx].pnl;
+                                    cIdx += 1;
+                                }
+                                realizedSeries.push(runSum);
+                            }
+                        } else {
+                            const baseClosed = snapshots[0].cumulative_realized_pnl || 0;
+                            realizedSeries = snapshots.map(s => (s.cumulative_realized_pnl || 0) - baseClosed);
+                        }
+
+                        const baseUnrealized = snapshots[0].unrealized_pnl || 0;
+                        const netSeries = snapshots.map((s, idx) => realizedSeries[idx] + ((s.unrealized_pnl || 0) - baseUnrealized));
+
                         if (chartMode === 'pct') {
-                            equity = snapshots.map(s => parseFloat((((s.cumulative_realized_pnl + (s.unrealized_pnl || 0)) - baseNet) / baseEq * 100).toFixed(3)));
-                            pnl = snapshots.map(s => parseFloat(((s.cumulative_realized_pnl - baseClosed) / baseEq * 100).toFixed(3)));
+                            equity = netSeries.map(v => parseFloat((v / baseEq * 100).toFixed(3)));
+                            pnl = realizedSeries.map(v => parseFloat((v / baseEq * 100).toFixed(3)));
                             labelName = 'Trading PnL Periodo (%)';
                             pnlName = 'PnL Chiuso Periodo (%)';
                         } else {
-                            equity = snapshots.map(s => parseFloat(((s.cumulative_realized_pnl + (s.unrealized_pnl || 0)) - baseNet).toFixed(2)));
-                            pnl = snapshots.map(s => parseFloat((s.cumulative_realized_pnl - baseClosed).toFixed(2)));
+                            equity = netSeries.map(v => parseFloat(v.toFixed(2)));
+                            pnl = realizedSeries.map(v => parseFloat(v.toFixed(2)));
                             labelName = 'Trading PnL Periodo ($)';
                             pnlName = 'PnL Chiuso Periodo ($)';
                         }
