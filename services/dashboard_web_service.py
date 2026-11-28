@@ -2157,7 +2157,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     <strong>• Registro Esecuzioni &amp; Storico Interattivo:</strong> Ogni posizione aperta registra motore, contesto (<code>context_key</code>) e parametri quantitativi di ingresso. Alla chiusura vengono calcolate MFE, MAE, Capture Efficiency ed Edge Ratio. Cliccando su un trade nello Storico Eseguiti si apre la <strong>scheda storica dedicata</strong> con grafico <code>% PnL</code> (con soglie <strong>TP</strong> e <strong>SL</strong> originali se presenti), motivi specifici di apertura (orario, size, andamento pre-ingresso, indicatori), obiettivo atteso dal bot, motivo esatto di chiusura e considerazione finale su cosa ha funzionato o meno.<br>
                     <strong>• Integrazione Fondamentale Sentinella:</strong> La Sentinella analizza in tempo reale le disclosure istituzionali (Capitol Hill PTR) e le breaking news aziendali/downgrade. Gli asset con news flow negativo vengono automaticamente esclusi dai LONG; gli asset con catalyst positivi ricevono un Boost di priorità.<br>
                     <strong>• Scudo Macro SPY/BTC &amp; VIX Volatility Shield:</strong> Monitora BTC 4H/1H per le crypto e SPY con l'indice di volatilità VIX per Wall Street. Se il VIX è in ascesa (+2% o superiore a 24 punti) o in fase di shock, il regime azionario passa categoricamente a BEARISH vietando tassativamente qualsiasi acquisto LONG e proteggendo il capitale. Include il filtro di stabilizzazione per i primi 15 minuti di apertura a Wall Street (15:30-15:45 CET), il Ratchet Trailing Stop ATR e la nuova protezione <strong>Early BE + Peak Trailing + Time-Stop 6h</strong>.<br>
-                    <strong>• <span data-tip-pos="top" data-tip="Early Break-Even (+0.20% a +0.55%), Peak Trailing continuo (0.75% arm / 0.35% gap) e Time-Stop 6h per trade in stallo.">Gestione Uscite Dinamica (Early BE, Peak Trail &amp; Time-Stop 6h):</span></strong> A <code>+0.55%</code> di profitto lo stop si sposta subito a <code>+0.20%</code> (Early BE, oltre le fee). Da <code>+0.75%</code> di picco MFE entra il <strong>Peak Trailing continuo</strong> con gap fisso <code>0.35%</code> dal massimo raggiunto (aggiornamento stop con passo minimo <code>0.08%</code> per evitare spam API). Su Bybit, se dopo <code>6 ore</code> il picco resta sotto <code>+0.40%</code> e il PnL sotto <code>+0.25%</code>, scatta il <strong>Time-Stop 6h</strong> per liberare capitale dai trade laterali.
+                    <strong>• <span data-tip-pos="top" data-tip="Early Break-Even (+0.20% a +0.55%), Peak Trailing continuo (0.85% arm / 0.45% gap) e Time-Stop 6h per trade in stallo.">Gestione Uscite Dinamica (Early BE, Peak Trail &amp; Time-Stop 6h):</span></strong> A <code>+0.55%</code> di profitto lo stop si sposta subito a <code>+0.20%</code> (Early BE, oltre le fee). Da <code>+0.85%</code> di picco MFE entra il <strong>Peak Trailing continuo</strong> con gap fisso <code>0.45%</code> dal massimo raggiunto (aggiornamento stop con passo minimo <code>0.08%</code> per evitare spam API). Su Bybit, se dopo <code>6 ore</code> il picco resta sotto <code>+0.40%</code> e il PnL sotto <code>+0.25%</code>, scatta il <strong>Time-Stop 6h</strong> per liberare capitale dai trade laterali.
                 </div>
             </div>
 
@@ -2923,9 +2923,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             const slBadgeLabel = baseSlPct !== null ? `SL -${baseSlPct.toFixed(2)}%` : 'SL 1.4x ATR';
             const slTipAtrNote = atrPct > 0 ? ` (ATR ${atrPct.toFixed(2)}%)` : ' (range 0.90%-2.20%)';
             let guardHtml = `<span class="trade-guard" data-tip-pos="right" data-tip="${escapeHtml(`Stop Loss Dinamico ATR ${marketLabel}: 1.4x ATR${slTipAtrNote} con Target 3.0x SL.`)}">${escapeHtml(slBadgeLabel)}</span>`;
-            if (pnlPct >= 0.75) {
-                const trailLock = Math.max(0.20, pnlPct - 0.35);
-                guardHtml = `<span class="trade-guard guard-lock" data-tip-pos="right" data-tip="${escapeHtml(`Peak Trailing attivo: stop inseguitore continuo con gap 0.35% dal picco massimo (lock attuale >= +${trailLock.toFixed(2)}%).`)}">PEAK TRAIL +${trailLock.toFixed(2)}%</span>`;
+            if (pnlPct >= 0.85) {
+                const trailLock = Math.max(0.20, pnlPct - 0.45);
+                guardHtml = `<span class="trade-guard guard-lock" data-tip-pos="right" data-tip="${escapeHtml(`Peak Trailing attivo: stop inseguitore continuo con gap 0.45% dal picco massimo (lock attuale >= +${trailLock.toFixed(2)}%).`)}">PEAK TRAIL +${trailLock.toFixed(2)}%</span>`;
             } else if (pnlPct >= 0.55) {
                 guardHtml = `<span class="trade-guard guard-be" data-tip-pos="right" data-tip="${escapeHtml('Early Break-Even attivo (+0.20%): stop spostato oltre le fee al raggiungimento di +0.55%.')}">EARLY BE +0.20%</span>`;
             } else if (pnlPct >= maxTrig) {
@@ -6047,7 +6047,7 @@ def _decode_close_reason_it(reason: str) -> str:
     r = str(reason or "").upper()
     mapping = {
         "EARLY_BE": "Early Break-Even (+0.20%): lo stop e stato alzato oltre le fee dopo aver superato +0.55% di profitto.",
-        "PEAK_TRAIL": "Peak Trailing: lo stop inseguitore (gap 0.35% dal picco MFE) ha protetto e chiuso il profitto sul ritracciamento.",
+        "PEAK_TRAIL": "Peak Trailing: lo stop inseguitore (gap 0.45% dal picco MFE) ha protetto e chiuso il profitto sul ritracciamento.",
         "TIME_STOP_6H": "Time-Stop 6h: posizione chiusa per stallo dopo 6 ore senza raggiungere +0.40% di picco MFE.",
         "MACRO_SHIELD": "Macro Shield: chiusura preventiva per inversione della direzione macro contro la posizione.",
         "TP": "Take Profit raggiunto al target previsto.",
@@ -6184,7 +6184,7 @@ def _build_expected_rationale_it(
         )
     else:
         parts.append("I livelli numerici esatti di TP/SL non risultano salvati nel Journal per questo eseguito storico.")
-    parts.append("Gestione attiva prevista: messa in sicurezza a +0.20% dopo +0.55% (Early BE) e trailing dal picco da +0.75% con gap 0.35%.")
+    parts.append("Gestione attiva prevista: messa in sicurezza a +0.20% dopo +0.55% (Early BE) e trailing dal picco da +0.85% con gap 0.45%.")
     return " ".join(parts)
 
 

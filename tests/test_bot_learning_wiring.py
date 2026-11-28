@@ -195,7 +195,7 @@ class TestBotLearningWiring(unittest.TestCase):
         self.assertAlmostEqual(sl_updates[-1][1], 100.20, places=4)
         self.assertEqual(len(notifications), 1)
 
-        # 2) A +0.85% -> scatta PEAK_TRAIL (0.85 - 0.35 = +0.50% -> 100.50)
+        # 2) A +0.85% -> scatta PEAK_TRAIL (0.85 - 0.45 = +0.40% -> 100.40)
         closed = telegram_bot._apply_dynamic_ratchet_and_exits(
             broker="BYBIT",
             symbol="SOLUSDT",
@@ -219,7 +219,7 @@ class TestBotLearningWiring(unittest.TestCase):
         )
         self.assertFalse(closed)
         self.assertEqual(stage_map["SOLUSDT"], "PEAK_TRAIL")
-        self.assertAlmostEqual(sl_updates[-1][1], 100.50, places=4)
+        self.assertAlmostEqual(sl_updates[-1][1], 100.40, places=4)
         self.assertEqual(len(notifications), 2)
 
         # 3) Micro-movimento +0.89% -> step +0.04% < min_sl_step_pct (0.08%) -> nessun call API
@@ -230,7 +230,7 @@ class TestBotLearningWiring(unittest.TestCase):
             side_norm="LONG",
             entry_price=100.0,
             current_price=100.89,
-            current_sl=100.50,
+            current_sl=100.40,
             pnl_pct=0.89,
             unrealized_usd=8.9,
             notional_usd=1000.0,
