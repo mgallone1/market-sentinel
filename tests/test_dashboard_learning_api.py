@@ -369,6 +369,16 @@ class TestDashboardLearningAPI(unittest.TestCase):
         self.assertEqual(dashboard_web_service.normalize_bybit_closed_side("Buy"), "SHORT")
         self.assertEqual(dashboard_web_service.normalize_bybit_closed_side("LONG"), "LONG")
 
+    def test_closed_trade_history_modal_and_helpers(self):
+        self.assertIn('id="closed-trade-modal"', dws.DASHBOARD_HTML)
+        self.assertIn("openClosedTradeModal(", dws.DASHBOARD_HTML)
+        self.assertIn("Time-Stop 6h", dws._decode_close_reason_it("TIME_STOP_6H"))
+        self.assertIn("Breakout di momentum intraday", dws._build_entry_rationale_it({
+            "engine": "INTRADAY_MOMENTUM",
+            "context_key": "BYBIT|SHORT|BEARISH|NORMAL|EU_OPEN|INTRADAY_MOMENTUM",
+            "entry_context": '{"reason": "Breakout confermato", "rsi": 38.5, "adx": 27.2}',
+        }))
+
 
 if __name__ == "__main__":
     unittest.main()

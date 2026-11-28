@@ -2147,7 +2147,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 <div style="font-size: 11px; color: var(--text-muted); line-height: 1.45;">
                     Il sistema combina trend strutturale, cicli di Hurst/Migliorino, Order Flow CVD e la nuova architettura di Trade Journaling e Cap Dinamico:<br>
                     <strong>• Esposizione Flessibile Fino al 70% del Capitale:</strong> Rimosso il vecchio vincolo rigido dei 3 trade. Se il mercato offre opportunità simultanee con rating A+, il bot apre posizioni modulando la size base del 10% con il moltiplicatore Bayesiano, fino a un tetto massimo di esposizione pari al 70% dell'equity totale (garantendo sempre un buffer liquido intoccabile del 30%).<br>
-                    <strong>• Registro Esecuzioni &amp; Storico Dettagliato:</strong> Ogni posizione aperta registra motore, contesto (<code>context_key</code>) e parametri quantitativi di ingresso. Alla chiusura vengono calcolate MFE, MAE, Capture Efficiency ed Edge Ratio.<br>
+                    <strong>• Registro Esecuzioni &amp; Storico Interattivo:</strong> Ogni posizione aperta registra motore, contesto (<code>context_key</code>) e parametri quantitativi di ingresso. Alla chiusura vengono calcolate MFE, MAE, Capture Efficiency ed Edge Ratio. Cliccando su un trade nello Storico Eseguiti si apre la <strong>scheda storica dedicata</strong> (non il pannello previsionale) con il grafico del periodo aperto e i dettagli sul perche di apertura e chiusura.<br>
                     <strong>• Integrazione Fondamentale Sentinella:</strong> La Sentinella analizza in tempo reale le disclosure istituzionali (Capitol Hill PTR) e le breaking news aziendali/downgrade. Gli asset con news flow negativo vengono automaticamente esclusi dai LONG; gli asset con catalyst positivi ricevono un Boost di priorità.<br>
                     <strong>• Scudo Macro SPY/BTC &amp; VIX Volatility Shield:</strong> Monitora BTC 4H/1H per le crypto e SPY con l'indice di volatilità VIX per Wall Street. Se il VIX è in ascesa (+2% o superiore a 24 punti) o in fase di shock, il regime azionario passa categoricamente a BEARISH vietando tassativamente qualsiasi acquisto LONG e proteggendo il capitale. Include il filtro di stabilizzazione per i primi 15 minuti di apertura a Wall Street (15:30-15:45 CET), il Ratchet Trailing Stop ATR e la nuova protezione <strong>Early BE + Peak Trailing + Time-Stop 6h</strong>.<br>
                     <strong>• <span data-tip-pos="top" data-tip="Early Break-Even (+0.20% a +0.55%), Peak Trailing continuo (0.75% arm / 0.35% gap) e Time-Stop 6h per trade in stallo.">Gestione Uscite Dinamica (Early BE, Peak Trail &amp; Time-Stop 6h):</span></strong> A <code>+0.55%</code> di profitto lo stop si sposta subito a <code>+0.20%</code> (Early BE, oltre le fee). Da <code>+0.75%</code> di picco MFE entra il <strong>Peak Trailing continuo</strong> con gap fisso <code>0.35%</code> dal massimo raggiunto (aggiornamento stop con passo minimo <code>0.08%</code> per evitare spam API). Su Bybit, se dopo <code>6 ore</code> il picco resta sotto <code>+0.40%</code> e il PnL sotto <code>+0.25%</code>, scatta il <strong>Time-Stop 6h</strong> per liberare capitale dai trade laterali.
@@ -2517,6 +2517,83 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <span>Guida</span>
         </button>
     </nav>
+
+    <!-- MODAL SCHEDA STORICA TRADE ESEGUITO -->
+    <div class="modal-overlay" id="closed-trade-modal" onclick="closeClosedTradeModal(event)">
+        <div class="modal-card mono" onclick="event.stopPropagation()">
+            <div class="sheet-grabber"></div>
+            <div class="modal-header">
+                <div class="modal-title-row">
+                    <span id="ctm-sym" class="modal-title">BTCUSDT</span>
+                    <span id="ctm-side" class="trade-side-short">SHORT</span>
+                    <span id="ctm-broker" class="badge mono" style="background: rgba(10, 132, 255, 0.14); color: var(--apple-blue); font-size: 10px; padding: 2px 8px; border-radius: 4px;">BYBIT</span>
+                    <span id="ctm-pnl" style="font-size: 13px; font-weight: 800;">+$0.00</span>
+                </div>
+                <button class="modal-close-btn" onclick="closeClosedTradeModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="tactical-decision-box" style="margin-bottom: 10px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <div>
+                            <div style="font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-secondary); font-weight: 700;">Finestra Operazione</div>
+                            <div id="ctm-time-range" style="font-size: 12px; font-weight: 700; color: var(--text-main); margin-top: 2px;">-- &rarr; --</div>
+                        </div>
+                        <span id="ctm-duration" class="badge mono" data-tip-pos="top-right" data-tip="Durata complessiva del trade dall'eseguito di ingresso fino alla chiusura effettiva." style="padding: 3px 8px; font-size: 10px; border-radius: 6px; font-weight: 700; background: var(--surface-elevated); color: var(--text-main);">Durata: --</span>
+                    </div>
+                    <div class="tactical-grid-3 mono" style="margin-top: 10px;">
+                        <div>
+                            <div style="font-size: 8px; color: var(--text-tertiary);">INGRESSO &rarr; USCITA</div>
+                            <strong id="ctm-prices" style="font-size: 11px; color: var(--text-main);">$0.00 &rarr; $0.00</strong>
+                        </div>
+                        <div>
+                            <div style="font-size: 8px; color: var(--text-tertiary);">INVESTITO / FEE</div>
+                            <strong id="ctm-invested-fee" style="font-size: 11px; color: var(--text-main);">$0 / $0.00</strong>
+                        </div>
+                        <div>
+                            <div style="font-size: 8px; color: var(--text-tertiary);">MOTORE</div>
+                            <strong id="ctm-engine" style="font-size: 11px; color: var(--apple-blue);">--</strong>
+                        </div>
+                    </div>
+                    <div class="tactical-grid-3 mono" style="margin-top: 8px;">
+                        <div data-tip-pos="top" data-tip="Maximum Favorable Excursion: picco massimo di profitto raggiunto durante il trade.">
+                            <div style="font-size: 8px; color: var(--text-tertiary);">PICCO MFE</div>
+                            <strong id="ctm-mfe" style="font-size: 11px; color: var(--apple-green);">--</strong>
+                        </div>
+                        <div data-tip-pos="top" data-tip="Maximum Adverse Excursion: peggior drawdown temporaneo toccato prima della chiusura.">
+                            <div style="font-size: 8px; color: var(--text-tertiary);">DRAWDOWN MAE</div>
+                            <strong id="ctm-mae" style="font-size: 11px; color: var(--apple-red);">--</strong>
+                        </div>
+                        <div data-tip-pos="top-right" data-tip="Percentuale del picco massimo (MFE) effettivamente portata a casa alla chiusura.">
+                            <div style="font-size: 8px; color: var(--text-tertiary);">CAPTURE EFF.</div>
+                            <strong id="ctm-capture" style="font-size: 11px; color: var(--text-main);">--</strong>
+                        </div>
+                    </div>
+                </div>
+
+                <div style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 10px; margin-bottom: 10px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                        <span style="font-size: 10px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase;">Andamento Prezzo Durante Il Trade</span>
+                        <span id="ctm-chart-tf" class="badge mono" style="font-size: 9px; padding: 2px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.12); color: var(--apple-blue);">--</span>
+                    </div>
+                    <div style="position: relative; height: 210px; width: 100%;">
+                        <canvas id="closedTradeChart"></canvas>
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr; gap: 8px;">
+                    <div style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 10px;">
+                        <div style="font-size: 10px; font-weight: 700; color: var(--apple-blue); text-transform: uppercase; margin-bottom: 4px;" data-tip-pos="top" data-tip="Motore strategico, contesto macro/volatilita e condizioni registrate all'apertura del trade.">Perche e stato aperto</div>
+                        <div id="ctm-entry-why" style="font-size: 11px; line-height: 1.45; color: var(--text-main);">Caricamento contesto di ingresso...</div>
+                    </div>
+                    <div style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 10px;">
+                        <div style="font-size: 10px; font-weight: 700; color: var(--apple-amber); text-transform: uppercase; margin-bottom: 4px;" data-tip-pos="top" data-tip="Motivo esatto della chiusura (Early BE, Peak Trail, Time-Stop, TP/SL) e analisi post-mortem.">Perche e stato chiuso &amp; Post-Mortem</div>
+                        <div id="ctm-exit-why" style="font-size: 11px; line-height: 1.45; color: var(--text-main);">Caricamento analisi di uscita...</div>
+                        <div id="ctm-lesson" style="font-size: 10px; line-height: 1.4; color: var(--text-secondary); margin-top: 6px; border-top: 1px solid var(--border); padding-top: 6px; display: none;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
 
     <!-- APPLE DYNAMIC TOAST NOTIFICATION -->
     <div id="mobile-tooltip-toast" class="toast-tooltip-mobile">
@@ -4118,8 +4195,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 if (hCards) hCards.innerHTML = `<div style="text-align: center; padding: 20px 0; color: var(--text-dim);">${emptyHist}</div>`;
             } else {
                 const rows = sortedClosed.slice(0, 30);
+                window._CLOSED_TRADES_CACHE = rows;
                 if (hBody) {
-                    hBody.innerHTML = rows.map(c => {
+                    hBody.innerHTML = rows.map((c, idx) => {
                         const pVal = parseFloat(c.closedPnl || 0);
                         const pClass = pVal >= 0 ? 'val-up' : 'val-down';
                         const pSign = pVal >= 0 ? '+' : '';
@@ -4142,7 +4220,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         return `
                             <tr>
                                 <td style="color: var(--text-muted); font-weight: 500;">${escapeHtml(timeStr)}</td>
-                                <td style="font-weight: 700; color: var(--apple-blue); cursor: pointer;" data-sym="${safeSym}" data-side="${sideUp}" data-entry="${ep}" data-mark="${xp}" onclick="openTradeModal(this.dataset.sym, this.dataset.side, Number(this.dataset.entry), Number(this.dataset.mark))" title="Tocca per visualizzare la scheda previsionale">${safeSym} ↗</td>
+                                <td style="font-weight: 700; color: var(--apple-blue); cursor: pointer;" onclick="openClosedTradeModal(${idx})" title="Tocca per visualizzare lo storico del trade">${safeSym} ↗</td>
                                 <td>${safeSide}</td>
                                 <td style="color: var(--text-main); font-weight: 600;">${escapeHtml(investedStr)}</td>
                                 <td>$${ep.toFixed(3)} &rarr; $${xp.toFixed(3)}</td>
@@ -4154,7 +4232,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     }).join('');
                 }
                 if (hCards) {
-                    hCards.innerHTML = '<div class="apple-group-card">' + rows.map(c => {
+                    hCards.innerHTML = '<div class="apple-group-card">' + rows.map((c, idx) => {
                         const pVal = parseFloat(c.closedPnl || 0);
                         const pClass = pVal >= 0 ? 'val-up' : 'val-down';
                         const pSign = pVal >= 0 ? '+' : '';
@@ -4184,7 +4262,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         const xp = parseFloat(c.avgExitPrice || 0);
 
                         return `
-                            <div class="wallet-item" data-sym="${safeSym}" data-side="${sideUp}" data-entry="${ep}" data-mark="${xp}" onclick="openTradeModal(this.dataset.sym, this.dataset.side, Number(this.dataset.entry), Number(this.dataset.mark))">
+                            <div class="wallet-item" style="cursor: pointer;" onclick="openClosedTradeModal(${idx})">
                                 ${avatar}
                                 <div class="wallet-item-content">
                                     <div class="wallet-title-row">
@@ -4695,6 +4773,191 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             if (forecastChartInstance) {
                 forecastChartInstance.destroy();
                 forecastChartInstance = null;
+            }
+        }
+
+        let closedTradeChartInstance = null;
+
+        function closeClosedTradeModal(e) {
+            if (e && e.target && e.target !== document.getElementById('closed-trade-modal') && !e.target.classList.contains('modal-close-btn')) {
+                return;
+            }
+            const modal = document.getElementById('closed-trade-modal');
+            if (modal) modal.classList.remove('active');
+            if (closedTradeChartInstance) {
+                closedTradeChartInstance.destroy();
+                closedTradeChartInstance = null;
+            }
+        }
+
+        async function openClosedTradeModal(idx) {
+            const list = Array.isArray(window._CLOSED_TRADES_CACHE) ? window._CLOSED_TRADES_CACHE : [];
+            const c = list[idx];
+            if (!c) return;
+
+            const modal = document.getElementById('closed-trade-modal');
+            if (!modal) return;
+            modal.classList.add('active');
+
+            const sym = String(c.symbol || '');
+            const broker = String(c.broker || 'BYBIT').toUpperCase();
+            const sideRaw = String(c.side || '').toUpperCase();
+            const isLong = (sideRaw === 'BUY' || sideRaw === 'LONG');
+            const sideLabel = isLong ? 'LONG' : 'SHORT';
+            const ep = parseFloat(c.avgEntryPrice || 0);
+            const xp = parseFloat(c.avgExitPrice || 0);
+            const pnlUsd = parseFloat(c.closedPnl || 0);
+            const invested = parseFloat(c.cumEntryValue || 0) || (parseFloat(c.closedSize || 0) * ep);
+            const fee = parseFloat(c.openFee || 0) + parseFloat(c.closeFee || 0);
+            const updatedMs = parseInt(c.updatedTime || 0, 10) || 0;
+            const dec = broker === 'ALPACA' ? 2 : (ep >= 10 ? 3 : 5);
+
+            document.getElementById('ctm-sym').innerText = sym;
+            const sideEl = document.getElementById('ctm-side');
+            sideEl.innerText = sideLabel;
+            sideEl.className = isLong ? 'trade-side-long' : 'trade-side-short';
+            document.getElementById('ctm-broker').innerText = broker;
+
+            const pnlSign = pnlUsd >= 0 ? '+' : '';
+            const pnlPct = invested > 0 ? ((pnlUsd / invested) * 100.0) : 0.0;
+            const pnlEl = document.getElementById('ctm-pnl');
+            pnlEl.innerText = `${pnlSign}$${pnlUsd.toFixed(2)} (${pnlSign}${pnlPct.toFixed(2)}%)`;
+            pnlEl.style.color = pnlUsd >= 0 ? 'var(--apple-green)' : 'var(--apple-red)';
+
+            document.getElementById('ctm-prices').innerText = `$${ep.toFixed(dec)} -> $${xp.toFixed(dec)}`;
+            document.getElementById('ctm-invested-fee').innerText = `$${Math.round(invested).toLocaleString('en-US')} / $${fee.toFixed(2)}`;
+            document.getElementById('ctm-time-range').innerText = updatedMs > 0 ? `Chiuso: ${new Date(updatedMs).toLocaleString('it-IT')}` : '--';
+            document.getElementById('ctm-duration').innerText = 'Durata: --';
+            document.getElementById('ctm-engine').innerText = '...';
+            document.getElementById('ctm-mfe').innerText = '--';
+            document.getElementById('ctm-mae').innerText = '--';
+            document.getElementById('ctm-capture').innerText = '--';
+            document.getElementById('ctm-chart-tf').innerText = 'Caricamento...';
+            document.getElementById('ctm-entry-why').innerText = 'Recupero contesto di apertura dal Trade Journal...';
+            document.getElementById('ctm-exit-why').innerText = 'Recupero analisi di chiusura...';
+            const lessonEl = document.getElementById('ctm-lesson');
+            lessonEl.style.display = 'none';
+            lessonEl.innerText = '';
+
+            if (closedTradeChartInstance) {
+                closedTradeChartInstance.destroy();
+                closedTradeChartInstance = null;
+            }
+
+            try {
+                const qs = new URLSearchParams({
+                    symbol: sym,
+                    broker: broker,
+                    updated_ms: String(updatedMs),
+                    side: sideLabel,
+                    entry: String(ep),
+                    exit: String(xp),
+                    pnl: String(pnlUsd),
+                    fee: String(fee),
+                    invested: String(invested),
+                });
+                const res = await fetch(`/api/trade-history-detail?${qs.toString()}`, { cache: 'no-store' });
+                const data = await res.json();
+                if (!res.ok || data.error) {
+                    document.getElementById('ctm-entry-why').innerText = data.error || 'Dettaglio storico non disponibile.';
+                    return;
+                }
+
+                const tr = data.trade || {};
+                if (tr.time_range_label) document.getElementById('ctm-time-range').innerText = tr.time_range_label;
+                if (tr.duration_label) document.getElementById('ctm-duration').innerText = `Durata: ${tr.duration_label}`;
+                document.getElementById('ctm-engine').innerText = tr.engine || 'EXCHANGE';
+                document.getElementById('ctm-mfe').innerText = tr.mfe_pct !== null && tr.mfe_pct !== undefined ? `+${Number(tr.mfe_pct).toFixed(2)}%` : '--';
+                document.getElementById('ctm-mae').innerText = tr.mae_pct !== null && tr.mae_pct !== undefined ? `${Number(tr.mae_pct).toFixed(2)}%` : '--';
+                document.getElementById('ctm-capture').innerText = tr.capture_eff !== null && tr.capture_eff !== undefined ? `${Number(tr.capture_eff).toFixed(0)}%` : '--';
+
+                document.getElementById('ctm-entry-why').innerHTML = escapeHtml(tr.entry_rationale || 'Nessun dettaglio di ingresso registrato.');
+                document.getElementById('ctm-exit-why').innerHTML = escapeHtml(tr.exit_rationale || 'Chiusura registrata su exchange.');
+                if (tr.learned_lesson) {
+                    lessonEl.style.display = 'block';
+                    lessonEl.innerHTML = `<strong>Lezione appresa:</strong> ${escapeHtml(tr.learned_lesson)}`;
+                }
+
+                const series = Array.isArray(data.series) ? data.series : [];
+                document.getElementById('ctm-chart-tf').innerText = data.interval_label || (series.length ? `${series.length} barre` : 'N/D');
+                const canvas = document.getElementById('closedTradeChart');
+                if (canvas && series.length > 0 && typeof Chart !== 'undefined') {
+                    const labels = series.map(pt => pt.label);
+                    const prices = series.map(pt => Number(pt.close));
+                    const entryLine = series.map(() => Number(tr.entry_price || ep));
+                    const exitLine = series.map(() => Number(tr.exit_price || xp));
+                    const isWin = pnlUsd >= 0;
+                    const accent = isWin ? '#30D158' : '#FF453A';
+                    const fillAccent = isWin ? 'rgba(48, 209, 88, 0.14)' : 'rgba(255, 69, 58, 0.14)';
+
+                    closedTradeChartInstance = new Chart(canvas.getContext('2d'), {
+                        type: 'line',
+                        data: {
+                            labels: labels,
+                            datasets: [
+                                {
+                                    label: 'Prezzo',
+                                    data: prices,
+                                    borderColor: accent,
+                                    backgroundColor: fillAccent,
+                                    borderWidth: 2,
+                                    pointRadius: 0,
+                                    pointHitRadius: 10,
+                                    fill: true,
+                                    tension: 0.25,
+                                },
+                                {
+                                    label: 'Ingresso',
+                                    data: entryLine,
+                                    borderColor: '#0A84FF',
+                                    borderWidth: 1.5,
+                                    borderDash: [5, 4],
+                                    pointRadius: 0,
+                                    fill: false,
+                                },
+                                {
+                                    label: 'Uscita',
+                                    data: exitLine,
+                                    borderColor: '#FF9F0A',
+                                    borderWidth: 1.5,
+                                    borderDash: [2, 3],
+                                    pointRadius: 0,
+                                    fill: false,
+                                },
+                            ],
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            interaction: { mode: 'index', intersect: false },
+                            plugins: {
+                                legend: {
+                                    display: true,
+                                    labels: { color: '#94a3b8', boxWidth: 10, font: { size: 10 } },
+                                },
+                                tooltip: {
+                                    events: ['mousemove', 'mouseout', 'click'],
+                                    callbacks: {
+                                        label: function(ctx) {
+                                            const pt = series[ctx.dataIndex];
+                                            if (ctx.datasetIndex === 0 && pt) {
+                                                const p = Number(pt.pnl_pct || 0);
+                                                return `Prezzo: $${Number(ctx.parsed.y).toFixed(dec)} (${p >= 0 ? '+' : ''}${p.toFixed(2)}%)`;
+                                            }
+                                            return `${ctx.dataset.label}: $${Number(ctx.parsed.y).toFixed(dec)}`;
+                                        }
+                                    }
+                                }
+                            },
+                            scales: {
+                                x: { ticks: { color: '#64748b', maxTicksLimit: 6, font: { size: 9 } }, grid: { display: false } },
+                                y: { ticks: { color: '#64748b', font: { size: 9 } }, grid: { color: 'rgba(148,163,184,0.1)' } },
+                            },
+                        },
+                    });
+                }
+            } catch (err) {
+                document.getElementById('ctm-entry-why').innerText = 'Errore nel caricamento dello storico del trade.';
             }
         }
 
@@ -5537,6 +5800,225 @@ async def handle_trigger_briefing_api(request):
     except Exception as e:
         return web.json_response({"error": f"Failed to trigger briefing: {e}"}, status=500)
 
+def _decode_close_reason_it(reason: str) -> str:
+    r = str(reason or "").upper()
+    mapping = {
+        "EARLY_BE": "Early Break-Even (+0.20%): lo stop e stato alzato oltre le fee dopo aver superato +0.55% di profitto.",
+        "PEAK_TRAIL": "Peak Trailing: lo stop inseguitore (gap 0.35% dal picco MFE) ha protetto e chiuso il profitto sul ritracciamento.",
+        "TIME_STOP_6H": "Time-Stop 6h: posizione chiusa per stallo dopo 6 ore senza raggiungere +0.40% di picco MFE.",
+        "MACRO_SHIELD": "Macro Shield: chiusura preventiva per inversione della direzione macro contro la posizione.",
+        "TP": "Take Profit raggiunto al target previsto.",
+        "SL": "Stop Loss di protezione raggiunto.",
+        "BYBIT_EXCHANGE_CLOSE": "Chiusura eseguita direttamente su Bybit (TP/SL exchange o trailing stop attivo).",
+        "ALPACA_EXCHANGE_CLOSE": "Chiusura eseguita direttamente su Alpaca (TP/SL o chiusura ordine).",
+    }
+    for k, desc in mapping.items():
+        if k in r:
+            return desc
+    return f"Chiusura registrata con causale {reason}." if reason else "Chiusura registrata su exchange."
+
+
+def _build_entry_rationale_it(row: Dict[str, Any]) -> str:
+    engine = str(row.get("engine") or "").upper()
+    engine_map = {
+        "INTRADAY_MOMENTUM": "Breakout di momentum intraday (EMA/ADX/RSI con filtro anti-chase)",
+        "LIQUIDITY_SWEEP_MR": "Inversione Mean-Reversion su sweep di liquidita con conferma Order Flow CVD",
+        "TREND_PULLBACK_4H": "Ingresso su pullback del trend 4H allineato al ciclo",
+        "ORB_BREAKOUT": "Breakout dell'Opening Range iniziale",
+    }
+    parts = [engine_map.get(engine, f"Motore {engine}" if engine else "Segnale operativo registrato")]
+    ck = str(row.get("context_key") or "").split("|")
+    if len(ck) >= 6:
+        parts.append(f"Contesto: Macro {ck[2]}, Volatilita {ck[3]}, Sessione {ck[4]}")
+    raw_ctx = row.get("entry_context")
+    if raw_ctx:
+        try:
+            ctx = json.loads(raw_ctx) if isinstance(raw_ctx, str) else raw_ctx
+            if isinstance(ctx, dict):
+                extras = []
+                if ctx.get("reason"):
+                    extras.append(str(ctx["reason"]))
+                if ctx.get("rsi") is not None:
+                    extras.append(f"RSI {float(ctx['rsi']):.1f}")
+                if ctx.get("adx") is not None:
+                    extras.append(f"ADX {float(ctx['adx']):.1f}")
+                if ctx.get("confidence") is not None:
+                    extras.append(f"Confidenza {float(ctx['confidence']):.0f}%")
+                if extras:
+                    parts.append("Parametri: " + ", ".join(extras))
+        except Exception:
+            pass
+    return ". ".join(parts) + "."
+
+
+async def handle_trade_history_detail_api(request):
+    symbol = str(request.query.get("symbol", "")).strip().upper()
+    broker = str(request.query.get("broker", "BYBIT")).strip().upper()
+    updated_ms = int(float(request.query.get("updated_ms", 0) or 0))
+    side_q = str(request.query.get("side", "LONG")).strip().upper()
+    entry_q = float(request.query.get("entry", 0) or 0)
+    exit_q = float(request.query.get("exit", 0) or 0)
+    pnl_q = float(request.query.get("pnl", 0) or 0)
+    fee_q = float(request.query.get("fee", 0) or 0)
+    invested_q = float(request.query.get("invested", 0) or 0)
+
+    if not symbol:
+        return web.json_response({"error": "Missing symbol"}, status=400)
+
+    matched = None
+    try:
+        conn = trade_journal._get_conn()
+        conn.row_factory = sqlite3.Row
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM trade_journal WHERE broker = ? AND symbol = ? AND status = 'CLOSED' ORDER BY closed_at DESC LIMIT 30",
+                (broker, symbol),
+            ).fetchall()
+        ]
+        conn.close()
+        if rows:
+            if updated_ms > 0:
+                best = None
+                best_diff = 10**15
+                for r in rows:
+                    try:
+                        c_ms = int(datetime.fromisoformat(str(r.get("closed_at") or "").replace("Z", "+00:00")).timestamp() * 1000)
+                    except Exception:
+                        c_ms = 0
+                    diff = abs(c_ms - updated_ms)
+                    if diff < best_diff:
+                        best_diff = diff
+                        best = r
+                if best and best_diff <= 30 * 60 * 1000:
+                    matched = best
+            if matched is None:
+                matched = rows[0]
+    except Exception:
+        matched = None
+
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    closed_ms = updated_ms if updated_ms > 0 else now_ms
+    opened_ms = closed_ms - 2 * 3600 * 1000
+
+    if matched:
+        try:
+            if matched.get("opened_at"):
+                opened_ms = int(datetime.fromisoformat(str(matched["opened_at"]).replace("Z", "+00:00")).timestamp() * 1000)
+            if matched.get("closed_at"):
+                closed_ms = int(datetime.fromisoformat(str(matched["closed_at"]).replace("Z", "+00:00")).timestamp() * 1000)
+        except Exception:
+            pass
+        entry_p = float(matched.get("entry_price") or entry_q or 0.0)
+        exit_p = float(matched.get("exit_price") or exit_q or 0.0)
+        side_norm = "LONG" if str(matched.get("side") or side_q).upper() in ("LONG", "BUY") else "SHORT"
+        close_reason = str(matched.get("close_reason") or "")
+        exit_parts = [_decode_close_reason_it(close_reason)]
+        if matched.get("post_mortem_analysis"):
+            exit_parts.append(str(matched["post_mortem_analysis"]))
+        trade_info = {
+            "symbol": symbol,
+            "broker": broker,
+            "side": side_norm,
+            "entry_price": entry_p,
+            "exit_price": exit_p,
+            "engine": matched.get("engine") or "N/D",
+            "mfe_pct": matched.get("mfe_pct"),
+            "mae_pct": matched.get("mae_pct"),
+            "capture_eff": matched.get("capture_eff"),
+            "entry_rationale": _build_entry_rationale_it(matched),
+            "exit_rationale": " ".join(exit_parts),
+            "learned_lesson": matched.get("learned_lesson") or "",
+        }
+    else:
+        entry_p = entry_q
+        exit_p = exit_q
+        side_norm = "LONG" if side_q in ("LONG", "BUY") else "SHORT"
+        trade_info = {
+            "symbol": symbol,
+            "broker": broker,
+            "side": side_norm,
+            "entry_price": entry_p,
+            "exit_price": exit_p,
+            "engine": "EXCHANGE",
+            "mfe_pct": None,
+            "mae_pct": None,
+            "capture_eff": None,
+            "entry_rationale": "Trade storico recuperato dall'exchange (nessun record dettagliato nel Trade Journal locale).",
+            "exit_rationale": f"Chiusura eseguita a ${exit_p:.4f} (PnL ${pnl_q:+.2f}, Fee ${fee_q:.2f}, Investito ${invested_q:.0f}).",
+            "learned_lesson": "",
+        }
+
+    dur_sec = max(60, int((closed_ms - opened_ms) / 1000))
+    hours = dur_sec // 3600
+    mins = (dur_sec % 3600) // 60
+    trade_info["duration_label"] = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
+    open_dt_str = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%d/%m %H:%M")
+    close_dt_str = datetime.fromtimestamp(closed_ms / 1000.0).strftime("%d/%m %H:%M")
+    trade_info["time_range_label"] = f"{open_dt_str} -> {close_dt_str}"
+
+    if dur_sec <= 2 * 3600:
+        bybit_iv, yf_iv, iv_label = "1", "1m", "Barre 1m (periodo aperto)"
+    elif dur_sec <= 10 * 3600:
+        bybit_iv, yf_iv, iv_label = "5", "5m", "Barre 5m (periodo aperto)"
+    elif dur_sec <= 36 * 3600:
+        bybit_iv, yf_iv, iv_label = "15", "15m", "Barre 15m (periodo aperto)"
+    else:
+        bybit_iv, yf_iv, iv_label = "60", "1h", "Barre 1h (periodo aperto)"
+
+    pad_ms = max(10 * 60 * 1000, int((closed_ms - opened_ms) * 0.10))
+    start_ms = opened_ms - pad_ms
+    end_ms = closed_ms + pad_ms
+    series = []
+
+    def _fetch_series_sync():
+        pts = []
+        if broker == "BYBIT":
+            try:
+                from pybit.unified_trading import HTTP as PybitHTTP
+                sess = PybitHTTP(testnet=False)
+                res = sess.get_kline(category="linear", symbol=symbol, interval=bybit_iv, start=start_ms, end=end_ms, limit=200)
+                lst = res.get("result", {}).get("list", []) or []
+                for row in sorted(lst, key=lambda x: int(x[0])):
+                    ts_i = int(row[0])
+                    cl_p = float(row[4])
+                    p_pct = ((cl_p - entry_p) / entry_p * 100.0) if (entry_p > 0 and side_norm == "LONG") else ((entry_p - cl_p) / entry_p * 100.0 if entry_p > 0 else 0.0)
+                    pts.append({
+                        "t": ts_i,
+                        "label": datetime.fromtimestamp(ts_i / 1000.0).strftime("%H:%M"),
+                        "close": cl_p,
+                        "pnl_pct": round(p_pct, 3),
+                    })
+            except Exception:
+                pass
+        else:
+            try:
+                import yfinance as yf
+                s_dt = datetime.fromtimestamp(start_ms / 1000.0, tz=timezone.utc)
+                e_dt = datetime.fromtimestamp(end_ms / 1000.0, tz=timezone.utc)
+                df = yf.download(symbol, start=s_dt, end=e_dt, interval=yf_iv, progress=False)
+                if df is not None and not df.empty:
+                    for idx_ts, row in df.iterrows():
+                        ts_i = int(idx_ts.timestamp() * 1000)
+                        cl_v = row["Close"]
+                        if hasattr(cl_v, "iloc"):
+                            cl_v = cl_v.iloc[0]
+                        cl_p = float(cl_v)
+                        p_pct = ((cl_p - entry_p) / entry_p * 100.0) if (entry_p > 0 and side_norm == "LONG") else ((entry_p - cl_p) / entry_p * 100.0 if entry_p > 0 else 0.0)
+                        pts.append({
+                            "t": ts_i,
+                            "label": datetime.fromtimestamp(ts_i / 1000.0).strftime("%H:%M"),
+                            "close": cl_p,
+                            "pnl_pct": round(p_pct, 3),
+                        })
+            except Exception:
+                pass
+        return pts
+
+    series = await asyncio.to_thread(_fetch_series_sync)
+    return web.json_response({"trade": trade_info, "series": series, "interval_label": iv_label})
+
+
 def create_web_app(bybit_svc=None, alpaca_svc=None, briefing_callback=None):
     global _bybit_service, _alpaca_service
     if bybit_svc:
@@ -5552,6 +6034,7 @@ def create_web_app(bybit_svc=None, alpaca_svc=None, briefing_callback=None):
     app.router.add_get("/api/dashboard", handle_dashboard_api)
     app.router.add_get("/api/perf-history", handle_perf_history_api)
     app.router.add_get("/api/trade-forecast", handle_trade_forecast_api)
+    app.router.add_get("/api/trade-history-detail", handle_trade_history_detail_api)
     app.router.add_get("/api/lab/candidates", handle_lab_candidates_api)
     app.router.add_get("/health", lambda r: web.Response(text="OK"))
     app.router.add_get("/healthz", lambda r: web.Response(text="OK"))
