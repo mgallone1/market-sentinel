@@ -156,6 +156,140 @@ class TestBotLearningWiring(unittest.TestCase):
             )
         )
 
+    def test_early_be_and_continuous_peak_trail_with_min_step(self):
+        stage_map = {}
+        peak_state = {}
+        notifications = []
+        sl_updates = []
+
+        def mock_update_sl(sym, sl_val):
+            sl_updates.append((sym, sl_val))
+            return {"ok": True}
+
+        mock_close = MagicMock(return_value={"ok": True})
+
+        # 1) A +0.58% -> scatta EARLY_BE (+0.20% = 100.20 su entry 100)
+        closed = telegram_bot._apply_dynamic_ratchet_and_exits(
+            broker="BYBIT",
+            symbol="SOLUSDT",
+            side_norm="LONG",
+            entry_price=100.0,
+            current_price=100.58,
+            current_sl=99.0,
+            pnl_pct=0.58,
+            unrealized_usd=5.8,
+            notional_usd=1000.0,
+            atr_pct=1.0,
+            macro_bias="NEUTRAL",
+            stage_map=stage_map,
+            update_sl_fn=mock_update_sl,
+            close_fn=mock_close,
+            bar_minutes=15,
+            adaptive_params={},
+            notification_events=notifications,
+            peak_state_map=peak_state,
+            now_epoch=1000.0,
+        )
+        self.assertFalse(closed)
+        self.assertEqual(stage_map["SOLUSDT"], "EARLY_BE")
+        self.assertAlmostEqual(sl_updates[-1][1], 100.20, places=4)
+        self.assertEqual(len(notifications), 1)
+
+        # 2) A +0.85% -> scatta PEAK_TRAIL (0.85 - 0.35 = +0.50% -> 100.50)
+        closed = telegram_bot._apply_dynamic_ratchet_and_exits(
+            broker="BYBIT",
+            symbol="SOLUSDT",
+            side_norm="LONG",
+            entry_price=100.0,
+            current_price=100.85,
+            current_sl=100.20,
+            pnl_pct=0.85,
+            unrealized_usd=8.5,
+            notional_usd=1000.0,
+            atr_pct=1.0,
+            macro_bias="NEUTRAL",
+            stage_map=stage_map,
+            update_sl_fn=mock_update_sl,
+            close_fn=mock_close,
+            bar_minutes=15,
+            adaptive_params={},
+            notification_events=notifications,
+            peak_state_map=peak_state,
+            now_epoch=1060.0,
+        )
+        self.assertFalse(closed)
+        self.assertEqual(stage_map["SOLUSDT"], "PEAK_TRAIL")
+        self.assertAlmostEqual(sl_updates[-1][1], 100.50, places=4)
+        self.assertEqual(len(notifications), 2)
+
+        # 3) Micro-movimento +0.89% -> step +0.04% < min_sl_step_pct (0.08%) -> nessun call API
+        prev_count = len(sl_updates)
+        telegram_bot._apply_dynamic_ratchet_and_exits(
+            broker="BYBIT",
+            symbol="SOLUSDT",
+            side_norm="LONG",
+            entry_price=100.0,
+            current_price=100.89,
+            current_sl=100.50,
+            pnl_pct=0.89,
+            unrealized_usd=8.9,
+            notional_usd=1000.0,
+            atr_pct=1.0,
+            macro_bias="NEUTRAL",
+            stage_map=stage_map,
+            update_sl_fn=mock_update_sl,
+            close_fn=mock_close,
+            bar_minutes=15,
+            adaptive_params={},
+            notification_events=notifications,
+            peak_state_map=peak_state,
+            now_epoch=1120.0,
+        )
+        self.assertEqual(len(sl_updates), prev_count)
+
+    def test_time_stop_6h_closes_stalled_bybit_trade(self):
+        stage_map = {"XRPUSDT": "INITIAL"}
+        peak_state = {
+            "BYBIT:XRPUSDT": {
+                "peak": 0.25,
+                "opened_epoch": 1000.0,
+                "notified_trail_lock": -999.0,
+            }
+        }
+        notifications = []
+        mock_update_sl = MagicMock(return_value={"ok": True})
+        mock_close = MagicMock(return_value={"ok": True})
+
+        with patch.object(telegram_bot.trade_journal_svc, "record_exit"):
+            closed = telegram_bot._apply_dynamic_ratchet_and_exits(
+                broker="BYBIT",
+                symbol="XRPUSDT",
+                side_norm="SHORT",
+                entry_price=1.0,
+                current_price=0.999,
+                current_sl=1.015,
+                pnl_pct=0.10,
+                unrealized_usd=1.0,
+                notional_usd=1000.0,
+                atr_pct=1.0,
+                macro_bias="NEUTRAL",
+                stage_map=stage_map,
+                update_sl_fn=mock_update_sl,
+                close_fn=mock_close,
+                bar_minutes=15,
+                adaptive_params={},
+                notification_events=notifications,
+                peak_state_map=peak_state,
+                now_epoch=1000.0 + 6.1 * 3600.0,
+                enable_time_stop=True,
+            )
+        self.assertTrue(closed)
+        mock_close.assert_called_once_with("XRPUSDT")
+        self.assertNotIn("XRPUSDT", stage_map)
+        self.assertNotIn("BYBIT:XRPUSDT", peak_state)
+        self.assertEqual(len(notifications), 1)
+        self.assertIn("TIME-STOP", notifications[0])
+
 
 if __name__ == "__main__":
     unittest.main()

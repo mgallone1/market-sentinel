@@ -3124,10 +3124,53 @@ def _get_btc_macro_bias():
 # Stato storico tracciato in memoria per notifiche push tempestive (Zero Spam)
 _LAST_NOTIFIED_MACRO_BIAS: Optional[str] = None
 _LAST_NOTIFIED_EQUITIES_BIAS: Optional[str] = None
-_POSITION_RISK_STAGE: Dict[str, str] = {}  # {symbol: "INITIAL" | "TIGHT_RISK" | "BE_SAFE" | "LOCK_MID" | "LOCK_PROFIT"}
-_ALPACA_RISK_STAGE: Dict[str, str] = {}    # {symbol: "INITIAL" | "TIGHT_RISK" | "BE_SAFE" | "LOCK_MID" | "LOCK_PROFIT"}
+_POSITION_RISK_STAGE: Dict[str, str] = {}  # {symbol: "INITIAL" | "TIGHT_RISK" | "EARLY_BE" | "BE_SAFE" | "LOCK_MID" | "LOCK_PROFIT" | "PEAK_TRAIL"}
+_ALPACA_RISK_STAGE: Dict[str, str] = {}    # {symbol: "INITIAL" | "TIGHT_RISK" | "EARLY_BE" | "BE_SAFE" | "LOCK_MID" | "LOCK_PROFIT" | "PEAK_TRAIL"}
+_PEAK_PNL_STATE: Dict[str, Dict[str, float]] = {}  # {"BROKER:SYMBOL": {"peak": float, "opened_epoch": float, "notified_trail_lock": float}}
 _LAST_JOURNAL_DEDUP_TS: float = 0.0
 _JOURNAL_DEDUP_COOLDOWN_SEC: float = 1800.0
+
+
+def _get_peak_state_path() -> str:
+    data_dir = os.getenv("DATA_DIR") or ("/app/data" if os.path.isdir("/app/data") else os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
+    return os.path.join(data_dir, "peak_pnl_state.json")
+
+
+def _load_peak_pnl_state() -> None:
+    global _PEAK_PNL_STATE
+    path = _get_peak_state_path()
+    if not os.path.exists(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            cleaned: Dict[str, Dict[str, float]] = {}
+            for k, v in raw.items():
+                if isinstance(k, str) and isinstance(v, dict):
+                    cleaned[k] = {
+                        "peak": float(v.get("peak", 0.0) or 0.0),
+                        "opened_epoch": float(v.get("opened_epoch", time.time()) or time.time()),
+                        "notified_trail_lock": float(v.get("notified_trail_lock", -999.0) or -999.0),
+                    }
+            _PEAK_PNL_STATE = cleaned
+    except Exception as e_load:
+        print(f"[!] Warning load peak_pnl_state: {e_load}")
+
+
+def _save_peak_pnl_state() -> None:
+    path = _get_peak_state_path()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp_path = f"{path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(_PEAK_PNL_STATE, f, indent=2)
+        os.replace(tmp_path, path)
+    except Exception as e_save:
+        print(f"[!] Warning save peak_pnl_state: {e_save}")
+
+
+_load_peak_pnl_state()
 
 
 def _maybe_deduplicate_journal() -> None:
@@ -3417,12 +3460,53 @@ def _apply_dynamic_ratchet_and_exits(
     adaptive_params: Optional[Dict[str, Any]],
     notification_events: List[str],
     macro_close_thresh: float = -0.10,
+    peak_state_map: Optional[Dict[str, Dict[str, float]]] = None,
+    now_epoch: Optional[float] = None,
+    early_be_trigger_pct: float = 0.55,
+    early_be_lock_pct: float = 0.20,
+    trail_arm_pct: float = 0.75,
+    trail_gap_pct: float = 0.35,
+    min_sl_step_pct: float = 0.08,
+    time_stop_hours: float = 6.0,
+    time_stop_max_peak_pct: float = 0.40,
+    time_stop_max_pnl_pct: float = 0.25,
+    enable_peak_trail: bool = True,
+    enable_time_stop: Optional[bool] = None,
 ) -> bool:
     """Gestisce Macro Shield, Ratchet Stop dinamico ATR-adattivo (BE >= 0.25%) e chiusure TP/SL con check rigoroso degli errori."""
-    stage_rank = {"INITIAL": 0, "TIGHT_RISK": 1, "BE_SAFE": 2, "LOCK_MID": 3, "LOCK_PROFIT": 4}
+    stage_rank = {
+        "INITIAL": 0,
+        "TIGHT_RISK": 1,
+        "EARLY_BE": 2,
+        "BE_SAFE": 3,
+        "LOCK_MID": 4,
+        "LOCK_PROFIT": 5,
+        "PEAK_TRAIL": 6,
+    }
     curr_stage = stage_map.setdefault(symbol, "INITIAL")
     side_u = "LONG" if str(side_norm).upper() in ("LONG", "BUY") else "SHORT"
     bias_u = str(macro_bias or "NEUTRAL").upper()
+
+    now_ts = float(now_epoch if now_epoch is not None else time.time())
+    state_map = peak_state_map if peak_state_map is not None else {}
+    state_key = f"{broker}:{symbol}"
+    peak_entry = state_map.get(state_key)
+    if not isinstance(peak_entry, dict):
+        peak_entry = {
+            "peak": max(0.0, float(pnl_pct)),
+            "opened_epoch": now_ts,
+            "notified_trail_lock": -999.0,
+        }
+        state_map[state_key] = peak_entry
+    else:
+        peak_entry["peak"] = max(float(peak_entry.get("peak", 0.0)), float(pnl_pct))
+        if not peak_entry.get("opened_epoch"):
+            peak_entry["opened_epoch"] = now_ts
+        if "notified_trail_lock" not in peak_entry:
+            peak_entry["notified_trail_lock"] = -999.0
+
+    peak_pct = float(peak_entry["peak"])
+    age_hours = max(0.0, (now_ts - float(peak_entry["opened_epoch"])) / 3600.0)
 
     macro_conflict = (bias_u == "BEARISH" and side_u == "LONG") or (bias_u == "BULLISH" and side_u == "SHORT")
     if macro_conflict and pnl_pct < macro_close_thresh:
@@ -3457,31 +3541,141 @@ def _apply_dynamic_ratchet_and_exits(
         ))
         return True
 
+    use_time_stop = enable_time_stop if enable_time_stop is not None else (broker == "BYBIT")
+    if (
+        use_time_stop
+        and age_hours >= float(time_stop_hours)
+        and peak_pct < float(time_stop_max_peak_pct)
+        and pnl_pct < float(time_stop_max_pnl_pct)
+    ):
+        c_res = close_fn(symbol)
+        if not isinstance(c_res, dict) or "error" in c_res:
+            err_msg = c_res.get("error") if isinstance(c_res, dict) else "invalid_response"
+            print(f"[!] Time-Stop 6h ({broker}): chiusura {symbol} non eseguita ({err_msg}), nessun journal/notifica.")
+            return True
+        stage_map.pop(symbol, None)
+        state_map.pop(state_key, None)
+        try:
+            _risk_closed(broker, unrealized_usd)
+            fees_usd, bars_held = _estimate_exit_fees_and_bars(broker, symbol, notional_usd, bar_minutes=bar_minutes)
+            trade_journal_svc.record_exit(
+                broker=broker,
+                symbol=symbol,
+                exit_price=current_price or entry_price,
+                pnl_usd=unrealized_usd,
+                pnl_pct=pnl_pct,
+                close_reason="TIME_STOP_6H",
+                fees_usd=fees_usd,
+                bars_held=bars_held,
+            )
+        except Exception as e_j:
+            print(f"[!] Warning journal time-stop exit ({broker} {symbol}): {e_j}")
+        notification_events.append((
+            f"⏳ *TIME-STOP {time_stop_hours:.0f}H ({broker}): CHIUSURA STALLO*\n"
+            f"────────────────────────\n"
+            f"• *Asset:* `{symbol}` [{side_u}]\n"
+            f"• *PnL Chiusura:* `${unrealized_usd:+.2f}` ({pnl_pct:+.2f}%)\n"
+            f"• *Picco Massimo (MFE):* `{peak_pct:+.2f}%` (< `+{time_stop_max_peak_pct:.2f}%`) in `{age_hours:.1f}h`\n"
+            f"💡 _Capitale liberato da trade laterale senza momentum._"
+        ))
+        return True
+
     levels = compute_atr_ratchet_levels(atr_pct, side_u, entry_price, adaptive_params=adaptive_params)
+
+    trail_handled = False
+    if enable_peak_trail and entry_price > 0.0 and peak_pct >= float(trail_arm_pct):
+        trail_handled = True
+        trail_lock_pct = max(float(early_be_lock_pct), peak_pct - float(trail_gap_pct))
+        raw_trail_sl = (
+            entry_price * (1.0 + trail_lock_pct / 100.0)
+            if side_u == "LONG"
+            else entry_price * (1.0 - trail_lock_pct / 100.0)
+        )
+        target_sl = round(float(raw_trail_sl), 2) if (broker == "ALPACA" and float(raw_trail_sl) >= 1.0) else float(raw_trail_sl)
+        sl_improved = (
+            (current_sl <= 0.0)
+            or (side_u == "LONG" and current_sl < target_sl)
+            or (side_u == "SHORT" and current_sl > target_sl)
+        )
+        if current_sl <= 0.0:
+            step_pct = 999.0
+        elif side_u == "LONG":
+            step_pct = ((target_sl - current_sl) / entry_price) * 100.0
+        else:
+            step_pct = ((current_sl - target_sl) / entry_price) * 100.0
+
+        if target_sl > 0.0 and sl_improved and (step_pct >= float(min_sl_step_pct) or curr_stage != "PEAK_TRAIL"):
+            sl_res = update_sl_fn(symbol, target_sl)
+            if isinstance(sl_res, dict) and "error" not in sl_res:
+                stage_map[symbol] = "PEAK_TRAIL"
+                last_notified = float(peak_entry.get("notified_trail_lock", -999.0))
+                if last_notified < 0.0 or (trail_lock_pct - last_notified) >= 0.25:
+                    peak_entry["notified_trail_lock"] = trail_lock_pct
+                    notification_events.append((
+                        f"📈 *PEAK TRAILING ATTIVO (GAP {trail_gap_pct:.2f}%)*\n"
+                        f"────────────────────────\n"
+                        f"• *Asset ({broker}):* `{symbol}` [{side_u}]\n"
+                        f"• *Nuovo Stop:* `${target_sl:.4f}` (`{trail_lock_pct:+.2f}%` vs entry, picco `{peak_pct:+.2f}%`)\n"
+                        f"• *PnL Fluttuante:* `${unrealized_usd:+.2f}` ({pnl_pct:+.2f}%)\n"
+                        f"• *Target Dinamico:* TP `+{levels['tp_pct']:.2f}%` | ATR `{atr_pct:.2f}%`"
+                    ))
+
+    if (
+        not trail_handled
+        and entry_price > 0.0
+        and pnl_pct >= float(early_be_trigger_pct)
+        and stage_rank.get(curr_stage, 0) < stage_rank["EARLY_BE"]
+    ):
+        raw_be_sl = (
+            entry_price * (1.0 + float(early_be_lock_pct) / 100.0)
+            if side_u == "LONG"
+            else entry_price * (1.0 - float(early_be_lock_pct) / 100.0)
+        )
+        target_sl = round(float(raw_be_sl), 2) if (broker == "ALPACA" and float(raw_be_sl) >= 1.0) else float(raw_be_sl)
+        sl_improved = (
+            (current_sl <= 0.0)
+            or (side_u == "LONG" and current_sl < target_sl)
+            or (side_u == "SHORT" and current_sl > target_sl)
+        )
+        if target_sl > 0.0 and sl_improved:
+            sl_res = update_sl_fn(symbol, target_sl)
+            if isinstance(sl_res, dict) and "error" not in sl_res:
+                stage_map[symbol] = "EARLY_BE"
+                curr_stage = "EARLY_BE"
+                notification_events.append((
+                    f"🛡️ *EARLY BREAK-EVEN ATTIVATO (+{early_be_lock_pct:.2f}%)*\n"
+                    f"────────────────────────\n"
+                    f"• *Asset ({broker}):* `{symbol}` [{side_u}]\n"
+                    f"• *Nuovo Stop:* `${target_sl:.4f}` (`{early_be_lock_pct:+.2f}%` vs entry, trigger `{early_be_trigger_pct:+.2f}%`)\n"
+                    f"• *PnL Fluttuante:* `${unrealized_usd:+.2f}` ({pnl_pct:+.2f}%)\n"
+                    f"• *Target Dinamico:* TP `+{levels['tp_pct']:.2f}%` | ATR `{atr_pct:.2f}%`"
+                ))
+
     tiers = (
         ("LOCK_PROFIT", levels["max_trigger_pct"], levels["max_lock_pct"], levels["max_sl"], "🚀 *TRAILING PROFIT LOCK ATTIVATO*"),
         ("LOCK_MID", levels["mid_trigger_pct"], levels["mid_lock_pct"], levels["mid_sl"], "💰 *PROFITTO INTERMEDIO GARANTITO*"),
         ("BE_SAFE", levels["be_trigger_pct"], levels["be_lock_pct"], levels["be_sl"], "🛡️ *BREAK-EVEN SAFE ATTIVATO (COPRE FEE)*"),
         ("TIGHT_RISK", levels["tight_trigger_pct"], levels["tight_lock_pct"], levels["tight_sl"], "🛡️ *RATCHET STOP: RISCHIO RIDOTTO*"),
     )
-    for target_stage, trig_pct, lock_pct, raw_sl, title in tiers:
-        if pnl_pct >= trig_pct:
-            if stage_rank.get(curr_stage, 0) < stage_rank[target_stage]:
-                target_sl = round(float(raw_sl), 2) if (broker == "ALPACA" and float(raw_sl) >= 1.0) else float(raw_sl)
-                sl_improved = (current_sl <= 0.0) or (side_u == "LONG" and current_sl < target_sl) or (side_u == "SHORT" and current_sl > target_sl)
-                if target_sl > 0.0 and sl_improved:
-                    sl_res = update_sl_fn(symbol, target_sl)
-                    if isinstance(sl_res, dict) and "error" not in sl_res:
-                        stage_map[symbol] = target_stage
-                        notification_events.append((
-                            f"{title}\n"
-                            f"────────────────────────\n"
-                            f"• *Asset ({broker}):* `{symbol}` [{side_u}]\n"
-                            f"• *Nuovo Stop:* `${target_sl:.4f}` (`{lock_pct:+.2f}%` vs entry, trigger `{trig_pct:+.2f}%`)\n"
-                            f"• *PnL Fluttuante:* `${unrealized_usd:+.2f}` ({pnl_pct:+.2f}%)\n"
-                            f"• *Target Dinamico:* TP `+{levels['tp_pct']:.2f}%` | ATR `{atr_pct:.2f}%`"
-                        ))
-            break
+    if not trail_handled:
+        for target_stage, trig_pct, lock_pct, raw_sl, title in tiers:
+            if pnl_pct >= trig_pct:
+                if stage_rank.get(curr_stage, 0) < stage_rank[target_stage]:
+                    target_sl = round(float(raw_sl), 2) if (broker == "ALPACA" and float(raw_sl) >= 1.0) else float(raw_sl)
+                    sl_improved = (current_sl <= 0.0) or (side_u == "LONG" and current_sl < target_sl) or (side_u == "SHORT" and current_sl > target_sl)
+                    if target_sl > 0.0 and sl_improved:
+                        sl_res = update_sl_fn(symbol, target_sl)
+                        if isinstance(sl_res, dict) and "error" not in sl_res:
+                            stage_map[symbol] = target_stage
+                            notification_events.append((
+                                f"{title}\n"
+                                f"────────────────────────\n"
+                                f"• *Asset ({broker}):* `{symbol}` [{side_u}]\n"
+                                f"• *Nuovo Stop:* `${target_sl:.4f}` (`{lock_pct:+.2f}%` vs entry, trigger `{trig_pct:+.2f}%`)\n"
+                                f"• *PnL Fluttuante:* `${unrealized_usd:+.2f}` ({pnl_pct:+.2f}%)\n"
+                                f"• *Target Dinamico:* TP `+{levels['tp_pct']:.2f}%` | ATR `{atr_pct:.2f}%`"
+                            ))
+                break
 
     if pnl_pct >= levels["tp_pct"] or pnl_pct <= -levels["sl_pct"]:
         c_res = close_fn(symbol)
@@ -3998,6 +4192,8 @@ def _sync_alpaca_risk_and_screening():
         current_syms = {p["symbol"] for p in positions}
         for s in [s for s in _ALPACA_RISK_STAGE if s not in current_syms]:
             del _ALPACA_RISK_STAGE[s]
+        for k in [k for k in _PEAK_PNL_STATE if k.startswith("ALPACA:") and k.split(":", 1)[1] not in current_syms]:
+            del _PEAK_PNL_STATE[k]
 
         adaptive_params = _get_approved_exit_params()
         open_atr_map: Dict[str, float] = {}
@@ -4039,6 +4235,8 @@ def _sync_alpaca_risk_and_screening():
                 adaptive_params=adaptive_params,
                 notification_events=notification_events,
                 macro_close_thresh=-0.15,
+                peak_state_map=_PEAK_PNL_STATE,
+                enable_time_stop=False,
             ):
                 if sym not in _ALPACA_RISK_STAGE:
                     closed_in_cycle.add(sym)
@@ -4534,6 +4732,8 @@ def _sync_crypto_risk_and_screening():
         current_symbols = {bp["symbol"] for bp in bybit_positions}
         for s in [s for s in _POSITION_RISK_STAGE if s not in current_symbols]:
             del _POSITION_RISK_STAGE[s]
+        for k in [k for k in _PEAK_PNL_STATE if k.startswith("BYBIT:") and k.split(":", 1)[1] not in current_symbols]:
+            del _PEAK_PNL_STATE[k]
 
         adaptive_params = _get_approved_exit_params()
         for bp in bybit_positions:
@@ -4567,7 +4767,10 @@ def _sync_crypto_risk_and_screening():
                 adaptive_params=adaptive_params,
                 notification_events=notification_events,
                 macro_close_thresh=-0.10,
+                peak_state_map=_PEAK_PNL_STATE,
+                enable_time_stop=True,
             )
+        _save_peak_pnl_state()
 
         # 3. Dynamic Capital Exposure & Flexible Position Sizing (Fino al 70% del Capitale Bybit)
         wallet = bybit_service.get_wallet_summary()
