@@ -2230,7 +2230,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 <div style="font-size: 11px; color: var(--text-muted); line-height: 1.45;">
                     Toccando qualsiasi asset della watchlist o trade aperto si apre il pannello operativo tattico:<br>
                     <strong>• Livelli Operativi (Cosa fare ADESSO):</strong> Un box evidente che sintetizza senza ambiguità l'azione da compiere (<em>COMPRA / ACCUMULO</em>, <em>SHORT / HEDGE</em>, <em>PREPARA LIQUIDITÀ</em>, <em>STAND-BY</em>) indicando il Target di Take Profit suggerito da Fibonacci, lo Stop Loss di difesa e le barre stimate prima della prossima finestra di inversione ciclica.<br>
-                    <strong>• Filtro Livelli a Pillole Interattive:</strong> Puoi isolare le curve con un tocco: <em>Tutti i Livelli</em>, <em>Prezzo + Monte Carlo</em> (intervallo di probabilità stocastico a cono P05-P95), <em>Hurst FLD</em> (linea di demarcazione T/2) oppure <em>Battleplan 4 Tempi</em> (sinusoide di Giuseppe Migliorino).<br>
+                    <strong>• Filtro Livelli a Pillole Interattive:</strong> Quando apri un trade in corso, il pulsante <em>Andamento Trade</em> ti mostra subito la curva <code>PnL %</code> reale di quel singolo asset dall'ingresso fino al prezzo attuale (con <code>TP</code> e <code>SL/Protezione</code>). Puoi passare in qualsiasi momento alle previsioni: <em>Tutti i Livelli</em>, <em>Prezzo + Monte Carlo</em> (intervallo di probabilità stocastico a cono P05-P95), <em>Hurst FLD</em> (linea di demarcazione T/2) oppure <em>Battleplan 4 Tempi</em> (sinusoide di Giuseppe Migliorino).<br>
                     <strong>• Hurst FLD (Future Line of Demarcation):</strong> Traslazione a mezzo periodo T/2: il superamento al rialzo della FLD conferma la nascita del nuovo ciclo con target sul massimo; la rottura al ribasso proietta verso il pavimento ciclico.<br>
                     <strong>• Battleplan e Vincolo di Migliorino:</strong> Mostra in quale dei 4 tempi (quarti) si trova il ciclo corrente (~32 barre per il mensile T+2). Se il minimo di partenza viene violato, scatta il vincolo ribassista obbligatorio secondo le leggi cicliche.<br>
                     <strong>• Grafici Apple Stocks a Colore Adattivo:</strong> Il grafico principale in Home adotta una scala cromatica dinamica ad alta leggibilità: diventa verde brillante (#30D158) quando il periodo è in guadagno e rosso corallo (#FF453A) in calo, con curve continue Catmull-Rom prive di assi ingombranti.
@@ -2397,10 +2397,20 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
                     <!-- PILLOLE FILTRO LIVELLI (INTERATTIVE) -->
                     <div class="layer-pills">
+                        <button class="layer-btn" id="layer-btn-live" onclick="setForecastLayer('live')" style="display: none;" data-tip-pos="top" data-tip="Curva PnL % reale di questo singolo trade dall'ingresso fino al prezzo live.">Andamento Trade</button>
                         <button class="layer-btn active" id="layer-btn-all" onclick="setForecastLayer('all')">Tutti i Livelli</button>
                         <button class="layer-btn" id="layer-btn-mc" onclick="setForecastLayer('mc')">Prezzo + Monte Carlo</button>
                         <button class="layer-btn" id="layer-btn-hurst" onclick="setForecastLayer('hurst')">Hurst FLD</button>
                         <button class="layer-btn" id="layer-btn-battleplan" onclick="setForecastLayer('battleplan')">Battleplan 4 Tempi</button>
+                    </div>
+
+                    <div id="live-trade-summary" style="display: none; margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; background: var(--surface-card); border: 1px solid var(--border-subtle); font-size: 11px; color: var(--text-secondary);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 4px;">
+                            <span id="lts-duration" class="mono" style="color: var(--text-primary); font-weight: 600;">Durata: --</span>
+                            <span id="lts-mfe-mae" class="mono" style="color: var(--text-muted);">MFE -- | MAE --</span>
+                            <span id="lts-levels" class="mono" style="color: var(--apple-amber); font-weight: 600;">SL/TP --</span>
+                        </div>
+                        <div id="lts-reason" style="font-size: 10px; line-height: 1.4; color: var(--text-muted);">Caricamento storico del trade...</div>
                     </div>
 
                     <div class="forecast-chart-container" style="height: 230px;">
@@ -4082,6 +4092,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             if (bPositions.length === 0) {
                 listEl.innerHTML = `<div style="padding: 24px 0; text-align: center; color: var(--text-dim);" class="mono">Nessuna posizione aperta. Monitoraggio breakout in corso.</div>`;
             } else {
+                window._OPEN_POSITIONS_MAP = window._OPEN_POSITIONS_MAP || {};
                 listEl.innerHTML = '<div class="apple-group-card">' + bPositions.map((p, idx) => {
 
                     const isLong = p.side === 'BUY';
@@ -4095,12 +4106,25 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     const entry = parseFloat(p.entry_price || 1);
                     const mark = parseFloat(p.mark_price || entry);
                     const riskInfo = computeDynamicPositionRisk(p, entry, isLong, pctGain, 'Bybit');
+                    window._OPEN_POSITIONS_MAP['BYBIT:' + String(p.symbol || '')] = {
+                        broker: 'BYBIT',
+                        symbol: String(p.symbol || ''),
+                        side: sideText,
+                        entry: entry,
+                        mark: mark,
+                        sl: parseFloat(p.stop_loss || 0),
+                        tp: parseFloat(p.take_profit || 0),
+                        created_ms: parseInt(p.created_time || p.createdTime || 0, 10) || 0,
+                        pnl_usd: unPnl,
+                        pnl_pct: pctGain,
+                        invested: parseFloat(p.position_value || 0),
+                    };
 
                     const safeSym = escapeHtml(p.symbol || '');
                     const safeSize = escapeHtml(p.size);
                     const avatar = getAssetAvatarHtml(p.symbol);
                     return `
-                        <div class="wallet-item" data-sym="${safeSym}" data-side="${sideText}" data-entry="${entry}" data-mark="${mark}" onclick="openTradeModal(this.dataset.sym, this.dataset.side, Number(this.dataset.entry), Number(this.dataset.mark))" title="Tocca per visualizzare la diagnostica ciclica (Hurst/Migliorino), Elliott e Monte Carlo">
+                        <div class="wallet-item" data-sym="${safeSym}" data-side="${sideText}" data-entry="${entry}" data-mark="${mark}" onclick="openTradeModal(this.dataset.sym, this.dataset.side, Number(this.dataset.entry), Number(this.dataset.mark), 'BYBIT')" title="Tocca per vedere l'andamento del trade e la diagnostica ciclica">
                             ${avatar}
                             <div class="wallet-item-content">
                                 <div class="wallet-title-row">
@@ -4191,6 +4215,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     }).join('');
                 }
                 if (aCards) {
+                    window._OPEN_POSITIONS_MAP = window._OPEN_POSITIONS_MAP || {};
                     aCards.innerHTML = '<div class="apple-group-card">' + aPositions.map(ap => {
                         const u = parseFloat(ap.unrealized_pl || 0);
                         const uClass = u >= 0 ? 'val-up' : 'val-down';
@@ -4207,10 +4232,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         const pnlPct = parseFloat(ap.unrealized_plpc ? (ap.unrealized_plpc * 100) : (entry > 0 ? ((current - entry) / entry * 100) : 0));
                         
                         const riskInfo = computeDynamicPositionRisk(ap, entry, isLong, pnlPct, 'Wall Street');
+                        window._OPEN_POSITIONS_MAP['ALPACA:' + String(ap.symbol || '')] = {
+                            broker: 'ALPACA',
+                            symbol: String(ap.symbol || ''),
+                            side: sideText,
+                            entry: entry,
+                            mark: current,
+                            sl: parseFloat(ap.stop_loss || 0),
+                            tp: parseFloat(ap.take_profit || 0),
+                            created_ms: 0,
+                            pnl_usd: u,
+                            pnl_pct: pnlPct,
+                            invested: Math.abs(marketVal),
+                        };
                         const safeSym = escapeHtml(ap.symbol || '');
                         const avatar = getAssetAvatarHtml(ap.symbol);
                         return `
-                            <div class="wallet-item" data-sym="${safeSym}" data-side="${sideText}" data-entry="${entry}" data-mark="${current}" onclick="openTradeModal(this.dataset.sym, this.dataset.side, Number(this.dataset.entry), Number(this.dataset.mark))" title="Tocca per visualizzare la diagnostica ciclica (Hurst/Migliorino), Elliott e Monte Carlo">
+                            <div class="wallet-item" data-sym="${safeSym}" data-side="${sideText}" data-entry="${entry}" data-mark="${current}" onclick="openTradeModal(this.dataset.sym, this.dataset.side, Number(this.dataset.entry), Number(this.dataset.mark), 'ALPACA')" title="Tocca per vedere l'andamento del trade e la diagnostica ciclica">
                                 ${avatar}
                                 <div class="wallet-item-content">
                                     <div class="wallet-title-row">
@@ -4668,7 +4706,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             await loadModalForecast(currentModalSymbol, currentModalSide, currentModalTf);
         }
 
-        async function openTradeModal(symbol, side, entry, mark) {
+        let currentLiveTradeContext = null;
+        let cachedLiveTradeDetail = null;
+
+        async function openTradeModal(symbol, side, entry, mark, brokerHint) {
             const modal = document.getElementById('trade-modal');
             modal.classList.add('active');
             lockBodyScroll();
@@ -4681,16 +4722,50 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 if (btn) btn.classList.toggle('active', t === '1d');
             });
 
+            const inferredBroker = brokerHint || (String(symbol || '').endsWith('USDT') ? 'BYBIT' : 'ALPACA');
+            const posMap = window._OPEN_POSITIONS_MAP || {};
+            const mappedPos = posMap[`${inferredBroker}:${symbol}`] || null;
+            const hasActiveTrade = (entry > 0 && mark > 0);
+            currentLiveTradeContext = hasActiveTrade ? Object.assign({
+                broker: inferredBroker,
+                symbol: symbol,
+                side: side,
+                entry: entry,
+                mark: mark,
+                sl: 0,
+                tp: 0,
+                created_ms: 0,
+                pnl_usd: 0,
+                pnl_pct: 0,
+                invested: 0,
+            }, mappedPos || {}) : null;
+            cachedLiveTradeDetail = null;
+
+            const liveBtn = document.getElementById('layer-btn-live');
+            const liveSummary = document.getElementById('live-trade-summary');
+            if (liveBtn) liveBtn.style.display = hasActiveTrade ? 'inline-flex' : 'none';
+            if (liveSummary) liveSummary.style.display = hasActiveTrade ? 'block' : 'none';
+
+            currentForecastLayer = hasActiveTrade ? 'live' : 'all';
+            ['live', 'all', 'mc', 'hurst', 'battleplan'].forEach(l => {
+                const b = document.getElementById(`layer-btn-${l}`);
+                if (b) b.classList.toggle('active', l === currentForecastLayer);
+            });
+
             document.getElementById('modal-trade-sym').innerText = symbol;
             const sideEl = document.getElementById('modal-trade-side');
             sideEl.innerText = side;
             sideEl.className = side === 'LONG' ? 'trade-side-long' : 'trade-side-short';
-            if (entry > 0 && mark > 0) {
-                document.getElementById('modal-trade-price').innerText = `Entry: $${entry.toFixed(4)} | Mark: $${mark.toFixed(4)}`;
+            if (hasActiveTrade) {
+                const dec = inferredBroker === 'ALPACA' ? 2 : (entry >= 10 ? 3 : 5);
+                document.getElementById('modal-trade-price').innerText = `Entry: $${entry.toFixed(dec)} | Mark: $${mark.toFixed(dec)}`;
             } else {
                 document.getElementById('modal-trade-price').innerText = `Analisi Quantitativa & Ciclica Live`;
             }
 
+            if (hasActiveTrade) {
+                loadLiveTradeProgressChart(currentLiveTradeContext);
+            }
             await loadModalForecast(symbol, side, '1d');
         }
 
@@ -5006,129 +5081,199 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 document.getElementById('ctm-chart-tf').innerText = data.interval_label || (series.length ? `${series.length} barre` : 'N/D');
                 const canvas = document.getElementById('closedTradeChart');
                 if (canvas && series.length > 0 && typeof Chart !== 'undefined') {
-                    const labels = series.map(pt => pt.label);
-                    const pnlSeries = series.map(pt => Number(pt.pnl_pct || 0));
-                    const zeroLine = series.map(() => 0);
-                    const isWin = pnlUsd >= 0;
-                    const accent = isWin ? '#30D158' : '#FF453A';
-                    const pointRadii = series.map((_, i) => (i === 0 || i === series.length - 1) ? 5 : 0);
-                    const pointColors = series.map((_, i) => (i === 0 ? '#0A84FF' : (i === series.length - 1 ? accent : 'transparent')));
-
-                    const datasets = [
-                        {
-                            label: 'Andamento %',
-                            data: pnlSeries,
-                            borderColor: accent,
-                            backgroundColor: (ctx) => {
-                                const ch = ctx.chart;
-                                const area = ch.chartArea;
-                                if (!area) return 'rgba(48, 209, 88, 0.10)';
-                                const yScale = ch.scales.y;
-                                const zeroPx = yScale ? yScale.getPixelForValue(0) : (area.top + area.bottom) / 2;
-                                const ratio = Math.max(0, Math.min(1, (zeroPx - area.top) / Math.max(1, area.bottom - area.top)));
-                                const grad = ch.ctx.createLinearGradient(0, area.top, 0, area.bottom);
-                                grad.addColorStop(0, 'rgba(48, 209, 88, 0.28)');
-                                grad.addColorStop(ratio, 'rgba(48, 209, 88, 0.04)');
-                                grad.addColorStop(ratio, 'rgba(255, 69, 58, 0.04)');
-                                grad.addColorStop(1, 'rgba(255, 69, 58, 0.26)');
-                                return grad;
-                            },
-                            borderWidth: 2.2,
-                            pointRadius: pointRadii,
-                            pointBackgroundColor: pointColors,
-                            pointBorderColor: '#ffffff',
-                            pointBorderWidth: 1.5,
-                            pointHitRadius: 12,
-                            fill: { target: { value: 0 } },
-                            tension: 0.25,
-                        },
-                        {
-                            label: 'Pareggio (0%)',
-                            data: zeroLine,
-                            borderColor: 'rgba(10, 132, 255, 0.75)',
-                            borderWidth: 1.2,
-                            borderDash: [4, 4],
-                            pointRadius: 0,
-                            fill: false,
-                        },
-                    ];
-
-                    const tpVal = Number(tr.tp_pct || 0);
-                    const slVal = Number(tr.sl_pct || 0);
-                    if (tpVal > 0) {
-                        datasets.push({
-                            label: `TP (+${tpVal.toFixed(2)}%)`,
-                            data: series.map(() => tpVal),
-                            borderColor: 'rgba(48, 209, 88, 0.85)',
-                            borderWidth: 1.3,
-                            borderDash: [6, 4],
-                            pointRadius: 0,
-                            fill: false,
-                        });
-                    }
-                    if (slVal > 0) {
-                        datasets.push({
-                            label: `SL (-${slVal.toFixed(2)}%)`,
-                            data: series.map(() => -slVal),
-                            borderColor: 'rgba(255, 69, 58, 0.85)',
-                            borderWidth: 1.3,
-                            borderDash: [6, 4],
-                            pointRadius: 0,
-                            fill: false,
-                        });
-                    }
-
-                    closedTradeChartInstance = new Chart(canvas.getContext('2d'), {
-                        type: 'line',
-                        data: {
-                            labels: labels,
-                            datasets: datasets,
-                        },
-                        options: {
-                            responsive: true,
-                            maintainAspectRatio: false,
-                            interaction: { mode: 'index', intersect: false },
-                            plugins: {
-                                legend: {
-                                    display: true,
-                                    labels: { color: '#94a3b8', boxWidth: 10, font: { size: 9 } },
-                                },
-                                tooltip: {
-                                    events: ['mousemove', 'mouseout', 'click'],
-                                    callbacks: {
-                                        title: function(items) {
-                                            if (!items || !items.length) return '';
-                                            const i = items[0].dataIndex;
-                                            const tag = i === 0 ? ' (INGRESSO)' : (i === series.length - 1 ? ' (CHIUSURA)' : '');
-                                            return `${items[0].label}${tag}`;
-                                        },
-                                        label: function(ctx) {
-                                            const pt = series[ctx.dataIndex];
-                                            if (ctx.datasetIndex === 0 && pt) {
-                                                const p = Number(pt.pnl_pct || 0);
-                                                return `Risultato: ${p >= 0 ? '+' : ''}${p.toFixed(2)}% (Prezzo $${Number(pt.close).toFixed(dec)})`;
-                                            }
-                                            return ctx.dataset.label || '';
-                                        }
-                                    }
-                                }
-                            },
-                            scales: {
-                                x: { ticks: { color: '#64748b', maxTicksLimit: 6, font: { size: 9 } }, grid: { display: false } },
-                                y: {
-                                    ticks: {
-                                        color: '#64748b',
-                                        font: { size: 9 },
-                                        callback: (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`,
-                                    },
-                                    grid: { color: 'rgba(148,163,184,0.1)' },
-                                },
-                            },
-                        },
-                    });
+                    closedTradeChartInstance = renderTradePnlCurveChart(canvas, series, tr, pnlUsd >= 0, dec, false);
                 }
             } catch (err) {
                 document.getElementById('ctm-entry-why').innerText = 'Errore nel caricamento dello storico del trade.';
+            }
+        }
+
+        function renderTradePnlCurveChart(canvas, series, tr, isWin, dec, isLive) {
+            if (!canvas || !Array.isArray(series) || series.length === 0 || typeof Chart === 'undefined') return null;
+            const labels = series.map(pt => pt.label);
+            const pnlSeries = series.map(pt => Number(pt.pnl_pct || 0));
+            const zeroLine = series.map(() => 0);
+            const accent = isWin ? '#30D158' : '#FF453A';
+            const pointRadii = series.map((_, i) => (i === 0 || i === series.length - 1) ? 5 : 0);
+            const pointColors = series.map((_, i) => (i === 0 ? '#0A84FF' : (i === series.length - 1 ? accent : 'transparent')));
+
+            const datasets = [
+                {
+                    label: isLive ? 'Andamento Live %' : 'Andamento %',
+                    data: pnlSeries,
+                    borderColor: accent,
+                    backgroundColor: (ctx) => {
+                        const ch = ctx.chart;
+                        const area = ch.chartArea;
+                        if (!area) return 'rgba(48, 209, 88, 0.10)';
+                        const yScale = ch.scales.y;
+                        const zeroPx = yScale ? yScale.getPixelForValue(0) : (area.top + area.bottom) / 2;
+                        const ratio = Math.max(0, Math.min(1, (zeroPx - area.top) / Math.max(1, area.bottom - area.top)));
+                        const grad = ch.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+                        grad.addColorStop(0, 'rgba(48, 209, 88, 0.28)');
+                        grad.addColorStop(ratio, 'rgba(48, 209, 88, 0.04)');
+                        grad.addColorStop(ratio, 'rgba(255, 69, 58, 0.04)');
+                        grad.addColorStop(1, 'rgba(255, 69, 58, 0.26)');
+                        return grad;
+                    },
+                    borderWidth: 2.2,
+                    pointRadius: pointRadii,
+                    pointBackgroundColor: pointColors,
+                    pointBorderColor: '#ffffff',
+                    pointBorderWidth: 1.5,
+                    pointHitRadius: 12,
+                    fill: { target: { value: 0 } },
+                    tension: 0.25,
+                },
+                {
+                    label: 'Pareggio (0%)',
+                    data: zeroLine,
+                    borderColor: 'rgba(10, 132, 255, 0.75)',
+                    borderWidth: 1.2,
+                    borderDash: [4, 4],
+                    pointRadius: 0,
+                    fill: false,
+                },
+            ];
+
+            const tpVal = Number(tr.tp_pct || 0);
+            const slVal = Number(tr.sl_pct || 0);
+            const slSigned = tr.sl_signed_pct !== undefined && tr.sl_signed_pct !== null
+                ? Number(tr.sl_signed_pct)
+                : (slVal > 0 ? -slVal : 0);
+            if (tpVal > 0) {
+                datasets.push({
+                    label: `TP (+${tpVal.toFixed(2)}%)`,
+                    data: series.map(() => tpVal),
+                    borderColor: 'rgba(48, 209, 88, 0.85)',
+                    borderWidth: 1.3,
+                    borderDash: [6, 4],
+                    pointRadius: 0,
+                    fill: false,
+                });
+            }
+            if (slVal > 0 || tr.sl_signed_pct !== undefined && tr.sl_signed_pct !== null) {
+                const isLockedProfit = slSigned >= 0;
+                datasets.push({
+                    label: isLockedProfit ? `Protezione (+${slSigned.toFixed(2)}%)` : `SL (${slSigned.toFixed(2)}%)`,
+                    data: series.map(() => slSigned),
+                    borderColor: isLockedProfit ? 'rgba(255, 159, 10, 0.90)' : 'rgba(255, 69, 58, 0.85)',
+                    borderWidth: 1.3,
+                    borderDash: [6, 4],
+                    pointRadius: 0,
+                    fill: false,
+                });
+            }
+
+            return new Chart(canvas.getContext('2d'), {
+                type: 'line',
+                data: { labels: labels, datasets: datasets },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: {
+                        legend: {
+                            display: true,
+                            labels: { color: '#94a3b8', boxWidth: 10, font: { size: 9 } },
+                        },
+                        tooltip: {
+                            events: ['mousemove', 'mouseout', 'click'],
+                            callbacks: {
+                                title: function(items) {
+                                    if (!items || !items.length) return '';
+                                    const i = items[0].dataIndex;
+                                    const endTag = isLive ? ' (LIVE)' : ' (CHIUSURA)';
+                                    const tag = i === 0 ? ' (INGRESSO)' : (i === series.length - 1 ? endTag : '');
+                                    return `${items[0].label}${tag}`;
+                                },
+                                label: function(ctx) {
+                                    const pt = series[ctx.dataIndex];
+                                    if (ctx.datasetIndex === 0 && pt) {
+                                        const p = Number(pt.pnl_pct || 0);
+                                        return `Risultato: ${p >= 0 ? '+' : ''}${p.toFixed(2)}% (Prezzo $${Number(pt.close).toFixed(dec)})`;
+                                    }
+                                    return ctx.dataset.label || '';
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: { ticks: { color: '#64748b', maxTicksLimit: 6, font: { size: 9 } }, grid: { display: false } },
+                        y: {
+                            ticks: {
+                                color: '#64748b',
+                                font: { size: 9 },
+                                callback: (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`,
+                            },
+                            grid: { color: 'rgba(148,163,184,0.1)' },
+                        },
+                    },
+                },
+            });
+        }
+
+        async function loadLiveTradeProgressChart(ctx) {
+            if (!ctx || !ctx.symbol) return;
+            const durEl = document.getElementById('lts-duration');
+            const mfeEl = document.getElementById('lts-mfe-mae');
+            const lvlEl = document.getElementById('lts-levels');
+            const rsnEl = document.getElementById('lts-reason');
+            if (durEl) durEl.innerText = 'Durata: calcolo...';
+            if (rsnEl) rsnEl.innerText = "Caricamento andamento storico del trade dall'apertura...";
+
+            try {
+                const qs = new URLSearchParams({
+                    symbol: ctx.symbol,
+                    broker: ctx.broker || 'BYBIT',
+                    is_open: '1',
+                    created_ms: String(ctx.created_ms || 0),
+                    side: ctx.side || 'LONG',
+                    entry: String(ctx.entry || 0),
+                    exit: String(ctx.mark || 0),
+                    pnl: String(ctx.pnl_usd || 0),
+                    invested: String(ctx.invested || 0),
+                    sl: String(ctx.sl || 0),
+                    tp: String(ctx.tp || 0),
+                });
+                const res = await fetch(`/api/trade-history-detail?${qs.toString()}`, { cache: 'no-store' });
+                const data = await res.json();
+                if (!res.ok || data.error) {
+                    if (rsnEl) rsnEl.innerText = data.error || 'Andamento live non disponibile.';
+                    return;
+                }
+                cachedLiveTradeDetail = data;
+                const tr = data.trade || {};
+                const dec = (ctx.broker === 'ALPACA') ? 2 : ((ctx.entry || 0) >= 10 ? 3 : 5);
+                if (durEl) durEl.innerText = tr.duration_label ? `Aperto da: ${tr.duration_label} (${data.interval_label || '5m'})` : 'Trade aperto';
+                if (mfeEl) {
+                    const mfeStr = tr.mfe_pct !== null && tr.mfe_pct !== undefined ? `+${Number(tr.mfe_pct).toFixed(2)}%` : '--';
+                    const maeStr = tr.mae_pct !== null && tr.mae_pct !== undefined ? `${Number(tr.mae_pct).toFixed(2)}%` : '--';
+                    mfeEl.innerText = `Picco ${mfeStr} | Min ${maeStr}`;
+                }
+                if (lvlEl) {
+                    const slTxt = tr.sl_signed_pct !== null && tr.sl_signed_pct !== undefined
+                        ? (Number(tr.sl_signed_pct) >= 0 ? `BE/Trail +${Number(tr.sl_signed_pct).toFixed(2)}%` : `SL ${Number(tr.sl_signed_pct).toFixed(2)}%`)
+                        : 'SL --';
+                    const tpTxt = tr.tp_pct ? `TP +${Number(tr.tp_pct).toFixed(2)}%` : 'TP --';
+                    lvlEl.innerText = `${slTxt} | ${tpTxt}`;
+                }
+                if (rsnEl) {
+                    rsnEl.innerText = tr.entry_rationale || 'Posizione monitorata con protezione dinamica.';
+                }
+
+                if (currentForecastLayer === 'live') {
+                    const canvas = document.getElementById('forecastChart');
+                    if (forecastChartInstance) {
+                        forecastChartInstance.destroy();
+                        forecastChartInstance = null;
+                    }
+                    const series = Array.isArray(data.series) ? data.series : [];
+                    const lastPct = series.length ? Number(series[series.length - 1].pnl_pct || 0) : Number(ctx.pnl_pct || 0);
+                    forecastChartInstance = renderTradePnlCurveChart(canvas, series, tr, lastPct >= 0, dec, true);
+                }
+            } catch (e) {
+                if (rsnEl) rsnEl.innerText = 'Errore nel caricamento della curva live del trade.';
             }
         }
 
@@ -5137,10 +5282,31 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         function setForecastLayer(layer) {
             currentForecastLayer = layer;
-            ['all', 'mc', 'hurst', 'battleplan'].forEach(l => {
+            ['live', 'all', 'mc', 'hurst', 'battleplan'].forEach(l => {
                 const b = document.getElementById(`layer-btn-${l}`);
                 if (b) b.classList.toggle('active', l === layer);
             });
+            const liveSummary = document.getElementById('live-trade-summary');
+            if (liveSummary) liveSummary.style.display = (layer === 'live' && currentLiveTradeContext) ? 'block' : 'none';
+
+            if (layer === 'live') {
+                if (cachedLiveTradeDetail) {
+                    const canvas = document.getElementById('forecastChart');
+                    if (forecastChartInstance) {
+                        forecastChartInstance.destroy();
+                        forecastChartInstance = null;
+                    }
+                    const tr = cachedLiveTradeDetail.trade || {};
+                    const series = Array.isArray(cachedLiveTradeDetail.series) ? cachedLiveTradeDetail.series : [];
+                    const ctx = currentLiveTradeContext || {};
+                    const dec = (ctx.broker === 'ALPACA') ? 2 : ((ctx.entry || 0) >= 10 ? 3 : 5);
+                    const lastPct = series.length ? Number(series[series.length - 1].pnl_pct || 0) : Number(ctx.pnl_pct || 0);
+                    forecastChartInstance = renderTradePnlCurveChart(canvas, series, tr, lastPct >= 0, dec, true);
+                } else if (currentLiveTradeContext) {
+                    loadLiveTradeProgressChart(currentLiveTradeContext);
+                }
+                return;
+            }
             if (cachedChartData) {
                 renderForecastChartWithLayer(cachedChartData, layer);
             }
@@ -5148,6 +5314,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         function initForecastChart(chartData) {
             cachedChartData = chartData;
+            if (currentForecastLayer === 'live') return;
             renderForecastChartWithLayer(chartData, currentForecastLayer);
         }
 
@@ -6243,6 +6410,7 @@ async def handle_trade_history_detail_api(request):
     from datetime import timezone as _tz
     symbol = str(request.query.get("symbol", "")).strip().upper()
     broker = str(request.query.get("broker", "BYBIT")).strip().upper()
+    is_open = str(request.query.get("is_open", "0")).strip().lower() in ("1", "true", "yes")
     created_ms = int(float(request.query.get("created_ms", 0) or 0))
     updated_ms = int(float(request.query.get("updated_ms", 0) or 0))
     side_q = str(request.query.get("side", "LONG")).strip().upper()
@@ -6251,6 +6419,8 @@ async def handle_trade_history_detail_api(request):
     pnl_q = float(request.query.get("pnl", 0) or 0)
     fee_q = float(request.query.get("fee", 0) or 0)
     invested_q = float(request.query.get("invested", 0) or 0)
+    sl_q = float(request.query.get("sl", 0) or 0)
+    tp_q = float(request.query.get("tp", 0) or 0)
 
     if not symbol:
         return web.json_response({"error": "Missing symbol"}, status=400)
@@ -6259,13 +6429,22 @@ async def handle_trade_history_detail_api(request):
     try:
         conn = trade_journal._get_conn()
         conn.row_factory = sqlite3.Row
-        rows = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM trade_journal WHERE broker = ? AND symbol = ? AND status = 'CLOSED' ORDER BY closed_at DESC LIMIT 40",
-                (broker, symbol),
-            ).fetchall()
-        ]
+        if is_open:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM trade_journal WHERE broker = ? AND symbol = ? AND status = 'OPEN' ORDER BY opened_at DESC LIMIT 10",
+                    (broker, symbol),
+                ).fetchall()
+            ]
+        else:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM trade_journal WHERE broker = ? AND symbol = ? AND status = 'CLOSED' ORDER BY closed_at DESC LIMIT 40",
+                    (broker, symbol),
+                ).fetchall()
+            ]
         conn.close()
         if rows:
             def _richness(r: Dict[str, Any]) -> int:
@@ -6279,7 +6458,7 @@ async def handle_trade_history_detail_api(request):
                     score += 3
                 return score
 
-            if updated_ms > 0:
+            if not is_open and updated_ms > 0:
                 candidates = []
                 for r in rows:
                     try:
@@ -6298,7 +6477,7 @@ async def handle_trade_history_detail_api(request):
         matched = None
 
     now_ms = int(datetime.now(_tz.utc).timestamp() * 1000)
-    closed_ms = updated_ms if updated_ms > 0 else now_ms
+    closed_ms = now_ms if is_open else (updated_ms if updated_ms > 0 else now_ms)
     if created_ms > 0 and created_ms < closed_ms:
         opened_ms = created_ms
     else:
@@ -6347,11 +6526,22 @@ async def handle_trade_history_detail_api(request):
         sl_pct = None
     tp_price = None
     sl_price = None
+    sl_signed_pct = -sl_pct if sl_pct is not None else None
     if entry_p > 0:
-        if tp_pct is not None:
+        if tp_q > 0:
+            tp_price = tp_q
+            tp_pct = ((tp_q - entry_p) / entry_p * 100.0) if side_norm == "LONG" else ((entry_p - tp_q) / entry_p * 100.0)
+            if tp_pct <= 0:
+                tp_pct = None
+        elif tp_pct is not None:
             tp_price = entry_p * (1.0 + tp_pct / 100.0) if side_norm == "LONG" else entry_p * (1.0 - tp_pct / 100.0)
-        if sl_pct is not None:
+        if sl_q > 0:
+            sl_price = sl_q
+            sl_signed_pct = ((sl_q - entry_p) / entry_p * 100.0) if side_norm == "LONG" else ((entry_p - sl_q) / entry_p * 100.0)
+            sl_pct = abs(sl_signed_pct)
+        elif sl_pct is not None:
             sl_price = entry_p * (1.0 - sl_pct / 100.0) if side_norm == "LONG" else entry_p * (1.0 + sl_pct / 100.0)
+            sl_signed_pct = -sl_pct
 
     dur_sec = max(60, int((closed_ms - opened_ms) / 1000))
     hours = dur_sec // 3600
@@ -6531,11 +6721,13 @@ async def handle_trade_history_detail_api(request):
         "symbol": symbol,
         "broker": broker,
         "side": side_norm,
+        "is_open": is_open,
         "entry_price": entry_p,
         "exit_price": exit_p,
         "engine": engine_val,
         "tp_pct": round(tp_pct, 2) if tp_pct is not None else None,
         "sl_pct": round(sl_pct, 2) if sl_pct is not None else None,
+        "sl_signed_pct": round(sl_signed_pct, 2) if sl_signed_pct is not None else None,
         "tp_price": tp_price,
         "sl_price": sl_price,
         "mfe_pct": round(mfe_f, 2) if mfe_f is not None else None,
@@ -6548,7 +6740,7 @@ async def handle_trade_history_detail_api(request):
         "verdict_tone": verdict_tone,
         "learned_lesson": lesson,
         "duration_label": dur_label,
-        "time_range_label": f"{open_dt_str} -> {close_dt_str}",
+        "time_range_label": f"{open_dt_str} -> {'LIVE' if is_open else close_dt_str}",
     }
 
     return web.json_response({"trade": trade_info, "series": series, "interval_label": iv_label})

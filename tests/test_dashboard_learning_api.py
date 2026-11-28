@@ -427,6 +427,13 @@ class TestDashboardLearningAPI(unittest.TestCase):
         self.assertIn("+0.95%", verdict_txt)
         self.assertIn("Cosa non e andato", verdict_txt)
 
+        html = dws.DASHBOARD_HTML
+        self.assertIn('id="layer-btn-live"', html)
+        self.assertIn("Andamento Trade", html)
+        self.assertIn("renderTradePnlCurveChart", html)
+        self.assertIn("loadLiveTradeProgressChart", html)
+        self.assertIn("_OPEN_POSITIONS_MAP", html)
+
 
 if __name__ == "__main__":
     unittest.main()
