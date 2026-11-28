@@ -11,6 +11,8 @@ import os
 import json
 import hmac
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from aiohttp import web
 from datetime import datetime
@@ -1625,8 +1627,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
             <!-- Timeframe Selector Pills -->
             <div class="tf-pills-row mono">
-                <button class="tf-pill active" id="btn-tf-3s" onclick="setTimeframe('3s')" data-tip="Live: ultimi 5 minuti in tempo reale">3S</button>
-                <button class="tf-pill" id="btn-tf-5m" onclick="setTimeframe('5m')" data-tip="Ultime 6 ore (campionamento ogni 5 minuti)">5M</button>
+                <button class="tf-pill" id="btn-tf-1m" onclick="setTimeframe('1m')" data-tip="Ultima ora (campionamento ogni minuto)">1M</button>
+                <button class="tf-pill active" id="btn-tf-5m" onclick="setTimeframe('5m')" data-tip="Standard: ultime 6 ore (campionamento ogni 5 minuti)">5M</button>
                 <button class="tf-pill" id="btn-tf-1h" onclick="setTimeframe('1h')" data-tip="Ultime 48 ore (campionamento ogni 30 min)">1H</button>
                 <button class="tf-pill" id="btn-tf-1d" onclick="setTimeframe('1d')" data-tip="Ultime 24 ore esatte (campionamento ogni 15 min)">1D</button>
                 <button class="tf-pill" id="btn-tf-1w" onclick="setTimeframe('1w')" data-tip="Ultimi 7 giorni esatti (campionamento orario)">1W</button>
@@ -2184,7 +2186,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     <strong>• Bybit Crypto (Blu Elettrico):</strong> Opera 24/7 (weekend compreso) sui futures liquidi (BTC, ETH, SOL, LINK, AVAX, XRP). Metriche sotto il grafico: Volume, PnL Chiuso, Win Rate e Trade Medio.<br>
                     <strong>• Alpaca Wall St (Oro / Ambra):</strong> Opera dal lunedì al venerdì (15:30 - 22:00 CET) sulle azioni USA (NYSE/NASDAQ). Metriche dedicate: Valore Titoli, Buying Power Cash, Titoli Aperti e Stato Mercato.<br>
                     <strong>• Consolidato (Viola):</strong> Panoramica globale combinata di entrambi i broker ($263k+).<br>
-                    <strong>• Timeframe (3S, 1M, 1H, 1D, 1W, 1MO, ALL):</strong> Dal micro-tick live (5 min) fino a 1 giorno (24h), 1 settimana (7gg), 1 mese (30gg) e tutto lo storico completo continuo (<code>ALL</code>).<br>
+                    <strong>• Timeframe (1M, 5M, 1H, 1D, 1W, 1MO, ALL):</strong> Standard di apertura a <strong>5M</strong> (ultime 6 ore a passi di 5 minuti), <code>1M</code> per l'ultima ora al minuto, fino a 1 giorno (24h), 1 settimana (7gg), 1 mese (30gg) e tutto lo storico continuo (<code>ALL</code>).<br>
                     <strong>• Zoom su iPhone:</strong> Trascina per scorrere nel tempo, clicca <code>RESET ZOOM</code> per ripristinare.
                 </div>
             </div>
@@ -2320,8 +2322,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
              GHOST DOM BINDER FOR SCRIPT COMPATIBILITY (PRESERVES IDS AND EVENTS)
              ==================================================================== -->
         <div class="ghost-dom-binder">
-            <div id="card-tf-3s"></div><div id="delta-3s-val"></div><div id="delta-3s-pct"></div>
             <div id="card-tf-1m"></div><div id="delta-1m-val"></div><div id="delta-1m-pct"></div>
+            <div id="card-tf-5m"></div><div id="delta-5m-val"></div><div id="delta-5m-pct"></div>
             <div id="card-tf-1h"></div><div id="delta-1h-val"></div><div id="delta-1h-pct"></div>
             <div id="card-tf-1d"></div><div id="delta-1d-val"></div><div id="delta-1d-pct"></div>
             <div id="card-tf-1w"></div><div id="delta-1w-val"></div><div id="delta-1w-pct"></div>
@@ -2620,8 +2622,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <!-- JAVASCRIPT CONTROLLERS -->
     <script>
         let chartInstance = null;
-        let currentTimeframe = '3s';
-        let lastRenderedTimeframe = '3s';
+        let currentTimeframe = '5m';
+        let lastRenderedTimeframe = '5m';
         let dashboardFetchSeq = 0;
         let currentInstance = 'bybit'; // 'bybit' | 'alpaca' | 'total'
         let chartMode = 'pct'; // 'pct' | 'usd' (default: Percentuale)
@@ -2826,7 +2828,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         function setTimeframe(tf) {
             const changed = currentTimeframe !== tf;
             currentTimeframe = tf;
-            ['3s', '1m', '1h', '1d', '1w', '1M', 'all'].forEach(t => {
+            ['1m', '5m', '1h', '1d', '1w', '1M', 'all'].forEach(t => {
                 const btn = document.getElementById('btn-tf-' + t);
                 if (btn) btn.classList.toggle('active', t === tf);
                 const card = document.getElementById('card-tf-' + t);
@@ -3112,7 +3114,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     if (currentTimeframe === '1d' || currentTimeframe === '1w') {
                         return d.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
                     }
-                    return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit', second: (currentTimeframe === '3s' ? '2-digit' : undefined) });
+                    return d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
                 });
                 // Estrazione dati separati al 100% in base all'istanza selezionata
                 let equity = [];
@@ -3513,8 +3515,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         }
 
         let consecutiveErrors = 0;
+        let dashboardFetchInFlight = false;
 
-        async function fetchData() {
+        async function fetchData(force = false) {
+            if (dashboardFetchInFlight && !force) return;
+            dashboardFetchInFlight = true;
             const reqTf = currentTimeframe;
             const seq = ++dashboardFetchSeq;
             try {
@@ -3545,8 +3550,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     renderUI(window.lastDashboardData);
                 }
                 if (consecutiveErrors <= 3) {
-                    setTimeout(fetchData, 1500);
+                    setTimeout(() => fetchData(true), 1200);
                 }
+            } finally {
+                dashboardFetchInFlight = false;
             }
         }
 
@@ -3714,7 +3721,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             const heroDeltaEl = document.getElementById('hero-delta-display');
             const activeVar = (variations || {})[currentTimeframe] || (variations || {})['1d'];
             if (heroDeltaEl && activeVar) {
-                const tfLabels = { '3s': 'live', '1m': '1m', '1h': '1h', '1d': 'oggi', '1w': '1 sett.', '1M': '1 mese', 'all': 'tutto' };
+                const tfLabels = { '1m': '1m', '5m': '5m', '1h': '1h', '1d': 'oggi', '1w': '1 sett.', '1M': '1 mese', 'all': 'tutto' };
                 const tfSuffix = tfLabels[currentTimeframe] || 'oggi';
                 const pctVal = typeof activeVar.delta_equity_pct === 'number' ? activeVar.delta_equity_pct : 0;
                 const pSign = pctVal >= 0 ? '+' : '';
@@ -3918,7 +3925,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             document.getElementById('active-positions-count').innerText = `${bPositions.length} posizioni`;
 
             // 3. Variazioni Multi-Timeframe (Separazione Istanza Istantanea e PnL Trading)
-            ['3s', '1m', '1h', '1d', '1w', '1M'].forEach(tf => {
+            ['1m', '5m', '1h', '1d', '1w', '1M'].forEach(tf => {
                 const baseV = variations[tf] || { delta_equity: 0, delta_equity_pct: 0, delta_trading_pnl: 0 };
                 let targetDelta = baseV.delta_equity;
                 let targetPct = baseV.delta_equity_pct;
@@ -5292,7 +5299,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         }
 
         fetchData();
-        setInterval(fetchData, 5000);
+        setInterval(() => {
+            if (!document.hidden) fetchData();
+        }, 3000);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) fetchData(true);
+        });
     
         // GESTORE TOOLTIP TOAST FLUIDO PER MOBILE / IPHONE TOUCH & VIEWPORT EDGE SAFE DESKTOP
         let mobileToastTimer = null;
@@ -5390,7 +5402,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
 async def handle_dashboard_page(request):
     """Serve la pagina HTML della dashboard."""
-    return web.Response(
+    resp = web.Response(
         text=DASHBOARD_HTML,
         content_type="text/html",
         headers={
@@ -5399,6 +5411,8 @@ async def handle_dashboard_page(request):
             "Expires": "0",
         },
     )
+    resp.enable_compression()
+    return resp
 
 import asyncio
 import time
@@ -5407,6 +5421,8 @@ _CACHE_STORE = {}
 _LEARNING_CACHE: Dict[str, Any] = {}
 _SHARED_LIVE_STATE = None
 _SHARED_LIVE_TIME = 0.0
+_SHARED_LIVE_LOCK = threading.Lock()
+_SHARED_LIVE_REFRESHING = False
 _CACHE_TTL = 3.5  # Cache TTL broker: 3.5 secondi per azzerare overhead di rete e rate limits
 
 
@@ -5703,7 +5719,7 @@ def normalize_bybit_closed_side(closing_side: str) -> str:
 
 
 def _fetch_shared_live_state_sync():
-    """Interroga le API di Bybit e Alpaca memorizzando lo stato comune (wallet, posizioni, compass)."""
+    """Interroga in parallelo le API di Bybit e Alpaca memorizzando lo stato comune (wallet, posizioni, compass)."""
     global _bybit_service, _alpaca_service
     if not _bybit_service:
         _bybit_service = BybitExecutionService()
@@ -5714,42 +5730,43 @@ def _fetch_shared_live_state_sync():
             # Credenziali Alpaca assenti: la dashboard mostra solo Bybit invece di fallire
             print(f"[!] Dashboard: Alpaca disabilitato ({e_alp})")
 
-    try:
-        b_wallet = _bybit_service.get_wallet_summary()
-    except Exception:
-        b_wallet = {}
-
-    try:
-        b_pos = _bybit_service.get_open_positions()
-    except Exception:
-        b_pos = []
-
-    try:
-        b_closed_res = _bybit_service.session.get_closed_pnl(category="linear", limit=50)
-        raw_closed = b_closed_res.get("result", {}).get("list", [])
-        b_closed = []
-        for item in sorted(raw_closed, key=lambda c: int(c.get("updatedTime", 0) or 0), reverse=True):
-            row = dict(item)
-            row["side"] = normalize_bybit_closed_side(row.get("side", ""))
-            b_closed.append(row)
-        # Sincronizza i trade chiusi con il Trade Journal per estrarre lezioni e statistiche
+    def _get_b_wallet():
         try:
-            _trade_journal_service.sync_historical_trades_from_broker(b_closed, broker="BYBIT")
+            return _bybit_service.get_wallet_summary()
         except Exception:
-            pass
-    except Exception:
-        b_closed = []
+            return {}
 
-    try:
-        a_summary = _alpaca_service.get_account_summary()
-    except Exception:
-        a_summary = {}
+    def _get_b_pos():
+        try:
+            return _bybit_service.get_open_positions()
+        except Exception:
+            return []
 
-    a_closed = []
-    if _alpaca_service is not None:
+    def _get_b_closed():
+        try:
+            b_closed_res = _bybit_service.session.get_closed_pnl(category="linear", limit=50)
+            raw_closed = b_closed_res.get("result", {}).get("list", [])
+            out = []
+            for item in sorted(raw_closed, key=lambda c: int(c.get("updatedTime", 0) or 0), reverse=True):
+                row = dict(item)
+                row["side"] = normalize_bybit_closed_side(row.get("side", ""))
+                out.append(row)
+            return out
+        except Exception:
+            return []
+
+    def _get_a_summary():
+        try:
+            return _alpaca_service.get_account_summary() if _alpaca_service is not None else {}
+        except Exception:
+            return {}
+
+    def _get_a_closed():
+        if _alpaca_service is None:
+            return []
         try:
             raw_a_closed = _alpaca_service.get_recent_closed_trades(limit_days=7) or []
-            from datetime import datetime
+            out = []
             for ac in raw_a_closed:
                 ts_ms = 0
                 raw_t = ac.get("timestamp")
@@ -5760,7 +5777,7 @@ def _fetch_shared_live_state_sync():
                         ts_ms = 0
                 qty = float(ac.get("qty", 0.0) or 0.0)
                 ep = float(ac.get("entry_price", 0.0) or 0.0)
-                a_closed.append({
+                out.append({
                     "symbol": ac.get("symbol", ""),
                     "side": "Buy" if str(ac.get("side", "LONG")).upper() == "LONG" else "Sell",
                     "closedPnl": float(ac.get("pnl", 0.0) or 0.0),
@@ -5773,8 +5790,44 @@ def _fetch_shared_live_state_sync():
                     "updatedTime": ts_ms,
                     "broker": "ALPACA",
                 })
+            return out
         except Exception:
-            a_closed = []
+            return []
+
+    def _get_b_readiness():
+        try:
+            return trading_compass.compute_setup_readiness(_bybit_service)
+        except Exception:
+            return {}
+
+    def _get_a_readiness():
+        try:
+            return trading_compass.compute_alpaca_setup_readiness()
+        except Exception:
+            return {}
+
+    with ThreadPoolExecutor(max_workers=7) as pool:
+        f_b_wallet = pool.submit(_get_b_wallet)
+        f_b_pos = pool.submit(_get_b_pos)
+        f_b_closed = pool.submit(_get_b_closed)
+        f_a_summary = pool.submit(_get_a_summary)
+        f_a_closed = pool.submit(_get_a_closed)
+        f_b_ready = pool.submit(_get_b_readiness)
+        f_a_ready = pool.submit(_get_a_readiness)
+
+        b_wallet = f_b_wallet.result()
+        b_pos = f_b_pos.result()
+        b_closed = f_b_closed.result()
+        a_summary = f_a_summary.result()
+        a_closed = f_a_closed.result()
+        setup_readiness = f_b_ready.result()
+        alpaca_setup_readiness = f_a_ready.result()
+
+    if b_closed:
+        try:
+            _trade_journal_service.sync_historical_trades_from_broker(b_closed, broker="BYBIT")
+        except Exception:
+            pass
 
     b_eq = float(b_wallet.get("total_equity", 0.0) or 0.0)
     a_eq = float(a_summary.get("account", {}).get("portfolio_value", 0.0) or 0.0)
@@ -5798,9 +5851,7 @@ def _fetch_shared_live_state_sync():
 
     variations = perf_tracker.get_variations(tot_eq, cum_real, bybit_eq=b_eq, alpaca_eq=a_eq, current_unrealized_pnl=unreal_pnl)
     compass_metrics = trading_compass.compute_edge_metrics(b_closed, b_pos, tot_eq)
-    setup_readiness = trading_compass.compute_setup_readiness(_bybit_service)
     alpaca_compass_metrics = trading_compass.compute_edge_metrics(a_closed, a_summary.get("positions", []), a_eq)
-    alpaca_setup_readiness = trading_compass.compute_alpaca_setup_readiness()
 
     return {
         "b_wallet": b_wallet,
@@ -5820,15 +5871,38 @@ def _fetch_shared_live_state_sync():
         "alpaca_setup_readiness": alpaca_setup_readiness
     }
 
+def _refresh_shared_live_state_sync():
+    """Aggiorna in sicurezza lo stato live condiviso con deduplicazione."""
+    global _SHARED_LIVE_STATE, _SHARED_LIVE_TIME, _SHARED_LIVE_REFRESHING
+    try:
+        fresh = _fetch_shared_live_state_sync()
+        with _SHARED_LIVE_LOCK:
+            _SHARED_LIVE_STATE = fresh
+            _SHARED_LIVE_TIME = time.time()
+    finally:
+        with _SHARED_LIVE_LOCK:
+            _SHARED_LIVE_REFRESHING = False
+
+
+def _trigger_background_live_refresh():
+    """Avvia un refresh asincrono in background se non ce n'e gia uno in corso."""
+    global _SHARED_LIVE_REFRESHING
+    with _SHARED_LIVE_LOCK:
+        if _SHARED_LIVE_REFRESHING:
+            return
+        _SHARED_LIVE_REFRESHING = True
+    threading.Thread(target=_refresh_shared_live_state_sync, daemon=True).start()
+
+
 def _build_dashboard_payload_sync(tf: str):
-    """Costruisce istantaneamente il payload combinando lo stato live condiviso con lo storico del timeframe richiesto."""
+    """Costruisce istantaneamente il payload combinando lo stato live condiviso (stale-while-revalidate) con lo storico."""
     global _SHARED_LIVE_STATE, _SHARED_LIVE_TIME
     now_t = time.time()
 
-    # Se lo stato condiviso è scaduto o non esiste, rinfrescalo
-    if _SHARED_LIVE_STATE is None or (now_t - _SHARED_LIVE_TIME) >= _CACHE_TTL:
-        _SHARED_LIVE_STATE = _fetch_shared_live_state_sync()
-        _SHARED_LIVE_TIME = now_t
+    if _SHARED_LIVE_STATE is None:
+        _refresh_shared_live_state_sync()
+    elif (now_t - _SHARED_LIVE_TIME) >= _CACHE_TTL:
+        _trigger_background_live_refresh()
 
     s = _SHARED_LIVE_STATE
     # Interroga solo la query SQLite locale per il timeframe specifico (<2ms)
@@ -5890,14 +5964,19 @@ async def handle_perf_history_api(request):
 
 
 async def handle_dashboard_api(request):
-    """Restituisce il payload JSON iper-reattivo in <5ms via thread pool asincrono e cache intelligente multi-timeframe."""
+    """Restituisce il payload JSON iper-reattivo in <5ms via thread pool asincrono, stale-while-revalidate e gzip."""
     global _CACHE_STORE
-    tf = request.query.get("tf", "3s")
+    tf = request.query.get("tf", "5m")
     now_t = time.time()
+
+    def _compressed_json(payload):
+        resp = web.json_response(payload)
+        resp.enable_compression()
+        return resp
 
     # Se abbiamo già in cache esattamente questo timeframe < 3.5s fa, restituiscilo SUBITO
     if tf in _CACHE_STORE and (now_t - _CACHE_STORE[tf]["cached_at"]) < _CACHE_TTL:
-        return web.json_response(_CACHE_STORE[tf]["data"])
+        return _compressed_json(_CACHE_STORE[tf]["data"])
 
     try:
         data = await asyncio.to_thread(_build_dashboard_payload_sync, tf)
@@ -5905,11 +5984,11 @@ async def handle_dashboard_api(request):
             "data": data,
             "cached_at": now_t
         }
-        return web.json_response(data)
+        return _compressed_json(data)
     except Exception as e:
         if tf in _CACHE_STORE:
-            return web.json_response(_CACHE_STORE[tf]["data"])
-        return web.json_response({"error": str(e), "status": "recovering"}, status=200)
+            return _compressed_json(_CACHE_STORE[tf]["data"])
+        return _compressed_json({"error": str(e), "status": "recovering"})
 
 async def handle_lab_candidates_api(request):
     """Statistiche delle strategie candidate del lab dal journal (sola lettura)."""
@@ -6475,6 +6554,30 @@ async def handle_trade_history_detail_api(request):
     return web.json_response({"trade": trade_info, "series": series, "interval_label": iv_label})
 
 
+async def _dashboard_live_warmer_loop():
+    """Mantiene caldo lo stato live in background così l'apertura pagina e i refresh rispondono in <5ms."""
+    while True:
+        try:
+            await asyncio.to_thread(_refresh_shared_live_state_sync)
+        except Exception:
+            pass
+        await asyncio.sleep(4.0)
+
+
+async def _start_dashboard_warmer(app):
+    app["_live_warmer_task"] = asyncio.create_task(_dashboard_live_warmer_loop())
+
+
+async def _stop_dashboard_warmer(app):
+    task = app.get("_live_warmer_task")
+    if task:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
 def create_web_app(bybit_svc=None, alpaca_svc=None, briefing_callback=None):
     global _bybit_service, _alpaca_service
     if bybit_svc:
@@ -6485,6 +6588,9 @@ def create_web_app(bybit_svc=None, alpaca_svc=None, briefing_callback=None):
     app = web.Application()
     if briefing_callback:
         app["briefing_callback"] = briefing_callback
+
+    app.on_startup.append(_start_dashboard_warmer)
+    app.on_cleanup.append(_stop_dashboard_warmer)
         
     app.router.add_get("/", handle_dashboard_page)
     app.router.add_get("/api/dashboard", handle_dashboard_api)

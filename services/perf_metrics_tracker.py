@@ -308,8 +308,8 @@ class PerfMetricsTracker:
         """
         now_epoch = int(datetime.now(ZoneInfo("Europe/Rome")).timestamp())
         intervals = {
-            "3s": 3,
             "1m": 60,
+            "5m": 300,
             "1h": 3600,
             "1d": 86400,
             "1w": 604800,
