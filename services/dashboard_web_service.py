@@ -5852,6 +5852,7 @@ def _build_entry_rationale_it(row: Dict[str, Any]) -> str:
 
 
 async def handle_trade_history_detail_api(request):
+    from datetime import timezone as _tz
     symbol = str(request.query.get("symbol", "")).strip().upper()
     broker = str(request.query.get("broker", "BYBIT")).strip().upper()
     updated_ms = int(float(request.query.get("updated_ms", 0) or 0))
@@ -5897,7 +5898,7 @@ async def handle_trade_history_detail_api(request):
     except Exception:
         matched = None
 
-    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    now_ms = int(datetime.now(_tz.utc).timestamp() * 1000)
     closed_ms = updated_ms if updated_ms > 0 else now_ms
     opened_ms = closed_ms - 2 * 3600 * 1000
 
@@ -5994,8 +5995,8 @@ async def handle_trade_history_detail_api(request):
         else:
             try:
                 import yfinance as yf
-                s_dt = datetime.fromtimestamp(start_ms / 1000.0, tz=timezone.utc)
-                e_dt = datetime.fromtimestamp(end_ms / 1000.0, tz=timezone.utc)
+                s_dt = datetime.fromtimestamp(start_ms / 1000.0, tz=_tz.utc)
+                e_dt = datetime.fromtimestamp(end_ms / 1000.0, tz=_tz.utc)
                 df = yf.download(symbol, start=s_dt, end=e_dt, interval=yf_iv, progress=False)
                 if df is not None and not df.empty:
                     for idx_ts, row in df.iterrows():
