@@ -4786,6 +4786,15 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 const res = await fetch(`/api/trade-forecast?symbol=${symbol}&tf=${tf}`);
                 const data = await res.json();
                 if (data.error) {
+                    document.getElementById('modal-mc-prob').innerText = 'Non disp.';
+                    document.getElementById('modal-hurst-val').innerText = 'N/D';
+                    document.getElementById('modal-hurst-desc').innerText = data.error;
+                    document.getElementById('modal-migliorino-val').innerText = 'N/D';
+                    document.getElementById('modal-migliorino-desc').innerText = 'Serie storica insufficiente per questo timeframe.';
+                    document.getElementById('modal-elliott-val').innerText = 'N/D';
+                    document.getElementById('modal-elliott-desc').innerText = 'Analisi frattale non disponibile.';
+                    document.getElementById('modal-mc-val').innerText = 'N/D';
+                    document.getElementById('modal-mc-desc').innerText = 'Simulazione Monte Carlo non disponibile.';
                     document.getElementById('modal-advice-text').innerText = data.error;
                     return;
                 }
@@ -6408,6 +6417,8 @@ def _build_verdict_rationale_it(
 
 async def handle_trade_history_detail_api(request):
     from datetime import timezone as _tz
+    from zoneinfo import ZoneInfo as _ZoneInfo
+    _tz_it = _ZoneInfo("Europe/Rome")
     symbol = str(request.query.get("symbol", "")).strip().upper()
     broker = str(request.query.get("broker", "BYBIT")).strip().upper()
     is_open = str(request.query.get("is_open", "0")).strip().lower() in ("1", "true", "yes")
@@ -6427,7 +6438,7 @@ async def handle_trade_history_detail_api(request):
 
     matched = None
     try:
-        conn = trade_journal._get_conn()
+        conn = sqlite3.connect(_trade_journal_service.db_path)
         conn.row_factory = sqlite3.Row
         if is_open:
             rows = [
@@ -6547,9 +6558,9 @@ async def handle_trade_history_detail_api(request):
     hours = dur_sec // 3600
     mins = (dur_sec % 3600) // 60
     dur_label = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
-    open_dt_str = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%d/%m %H:%M")
-    close_dt_str = datetime.fromtimestamp(closed_ms / 1000.0).strftime("%d/%m %H:%M")
-    open_hhmm = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%H:%M")
+    open_dt_str = datetime.fromtimestamp(opened_ms / 1000.0, tz=_tz_it).strftime("%d/%m %H:%M")
+    close_dt_str = datetime.fromtimestamp(closed_ms / 1000.0, tz=_tz_it).strftime("%d/%m %H:%M")
+    open_hhmm = datetime.fromtimestamp(opened_ms / 1000.0, tz=_tz_it).strftime("%H:%M")
 
     if dur_sec <= 20 * 60:
         bybit_iv, yf_iv, iv_label = "1", "1m", "Ogni 1 minuto"
@@ -6592,7 +6603,7 @@ async def handle_trade_history_detail_api(request):
                     lo_pcts.append(_calc_pct(lo_p))
                     pts.append({
                         "t": ts_i,
-                        "label": datetime.fromtimestamp(ts_i / 1000.0).strftime("%H:%M"),
+                        "label": datetime.fromtimestamp(ts_i / 1000.0, tz=_tz_it).strftime("%H:%M"),
                         "close": cl_p,
                         "pnl_pct": round(_calc_pct(cl_p), 3),
                     })
@@ -6626,7 +6637,7 @@ async def handle_trade_history_detail_api(request):
                         lo_pcts.append(_calc_pct(lo_p))
                         pts.append({
                             "t": ts_i,
-                            "label": datetime.fromtimestamp(ts_i / 1000.0).strftime("%H:%M"),
+                            "label": datetime.fromtimestamp(ts_i / 1000.0, tz=_tz_it).strftime("%H:%M"),
                             "close": cl_p,
                             "pnl_pct": round(_calc_pct(cl_p), 3),
                         })
@@ -6646,7 +6657,7 @@ async def handle_trade_history_detail_api(request):
     final_pct = ((pnl_q / invested_q) * 100.0) if invested_q > 0 else _calc_pct(exit_p)
     if entry_p > 0:
         open_lbl = open_hhmm
-        close_lbl = datetime.fromtimestamp(closed_ms / 1000.0).strftime("%H:%M")
+        close_lbl = "LIVE" if is_open else datetime.fromtimestamp(closed_ms / 1000.0, tz=_tz_it).strftime("%H:%M")
         if not series or abs(series[0]["t"] - opened_ms) > 60000:
             series.insert(0, {"t": opened_ms, "label": open_lbl, "close": entry_p, "pnl_pct": 0.0})
         else:

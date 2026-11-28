@@ -75,7 +75,34 @@ def get_deep_trade_forecast(symbol: str, tf: str = "1d") -> Dict[str, Any]:
             }).dropna()
 
         if clean_df.empty or len(clean_df) < 20:
-            # Fallback sicuro a 1D
+            # Fallback sicuro a Bybit Klines per crypto *USDT (es. SUIUSDT non mappata su yfinance)
+            if clean_sym.endswith("USDT"):
+                try:
+                    from pybit.unified_trading import HTTP as PybitHTTP
+                    bybit_iv = "60" if tf_clean == "1h" else ("240" if tf_clean == "4h" else "D")
+                    sess = PybitHTTP(testnet=False)
+                    res = sess.get_kline(category="linear", symbol=clean_sym, interval=bybit_iv, limit=200)
+                    lst = res.get("result", {}).get("list", []) or []
+                    if lst:
+                        rows = sorted(lst, key=lambda x: int(x[0]))
+                        idx = pd.to_datetime([int(r[0]) for r in rows], unit="ms", utc=True)
+                        clean_df = pd.DataFrame(
+                            {
+                                "Open": [float(r[1]) for r in rows],
+                                "High": [float(r[2]) for r in rows],
+                                "Low": [float(r[3]) for r in rows],
+                                "Close": [float(r[4]) for r in rows],
+                                "Volume": [float(r[5]) for r in rows],
+                            },
+                            index=idx,
+                        )
+                        if len(clean_df) > 1:
+                            clean_df = clean_df.iloc[:-1]
+                except Exception:
+                    pass
+
+        if clean_df.empty or len(clean_df) < 20:
+            # Fallback sicuro a 1D yfinance
             clean_df = yf.download(yf_ticker, period="6mo", interval="1d", progress=False).dropna()
             if hasattr(clean_df.columns, 'levels') and len(clean_df.columns.levels) > 1:
                 clean_df.columns = clean_df.columns.get_level_values(0)
