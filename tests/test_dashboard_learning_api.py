@@ -371,13 +371,58 @@ class TestDashboardLearningAPI(unittest.TestCase):
 
     def test_closed_trade_history_modal_and_helpers(self):
         self.assertIn('id="closed-trade-modal"', dws.DASHBOARD_HTML)
+        self.assertIn('id="ctm-tp-badge"', dws.DASHBOARD_HTML)
+        self.assertIn('id="ctm-sl-badge"', dws.DASHBOARD_HTML)
+        self.assertIn('id="ctm-expected-why"', dws.DASHBOARD_HTML)
+        self.assertIn('id="ctm-verdict-why"', dws.DASHBOARD_HTML)
         self.assertIn("openClosedTradeModal(", dws.DASHBOARD_HTML)
         self.assertIn("Time-Stop 6h", dws._decode_close_reason_it("TIME_STOP_6H"))
-        self.assertIn("Breakout di momentum intraday", dws._build_entry_rationale_it({
-            "engine": "INTRADAY_MOMENTUM",
-            "context_key": "BYBIT|SHORT|BEARISH|NORMAL|EU_OPEN|INTRADAY_MOMENTUM",
-            "entry_context": '{"reason": "Breakout confermato", "rsi": 38.5, "adx": 27.2}',
-        }))
+
+        entry_txt = dws._build_entry_rationale_it(
+            {
+                "engine": "INTRADAY_MOMENTUM",
+                "context_key": "BYBIT|SHORT|BEARISH|NORMAL|EUROPE|INTRADAY_MOMENTUM",
+                "entry_context": '{"reason": "Breakout confermato", "rsi": 38.5, "adx": 27.2}',
+            },
+            symbol="SUIUSDT",
+            side_norm="SHORT",
+            entry_p=1.25,
+            invested_q=16000.0,
+            fee_q=13.0,
+            open_hhmm="07:35",
+            pre_change_pct=-1.15,
+            pre_atr_pct=0.42,
+        )
+        self.assertIn("07:35", entry_txt)
+        self.assertIn("$16,000", entry_txt)
+        self.assertIn("1.15%", entry_txt)
+        self.assertIn("RSI a 38.5", entry_txt)
+
+        exp_txt = dws._build_expected_rationale_it(
+            {"engine": "INTRADAY_MOMENTUM"},
+            side_norm="SHORT",
+            entry_p=1.25,
+            tp_pct=3.9,
+            sl_pct=1.3,
+            tp_price=1.20125,
+            sl_price=1.26625,
+        )
+        self.assertIn("+3.90%", exp_txt)
+        self.assertIn("-1.30%", exp_txt)
+        self.assertIn("1:3.0", exp_txt)
+
+        verdict_txt, tone = dws._build_verdict_rationale_it(
+            final_pct=0.20,
+            mfe_f=0.95,
+            mae_f=-0.25,
+            cap_f=21.0,
+            tp_pct=3.9,
+            close_reason="EARLY_BE",
+            post_mortem="",
+        )
+        self.assertEqual(tone, "warn")
+        self.assertIn("+0.95%", verdict_txt)
+        self.assertIn("Cosa non e andato", verdict_txt)
 
 
 if __name__ == "__main__":

@@ -2152,7 +2152,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 <div style="font-size: 11px; color: var(--text-muted); line-height: 1.45;">
                     Il sistema combina trend strutturale, cicli di Hurst/Migliorino, Order Flow CVD e la nuova architettura di Trade Journaling e Cap Dinamico:<br>
                     <strong>• Esposizione Flessibile Fino al 70% del Capitale:</strong> Rimosso il vecchio vincolo rigido dei 3 trade. Se il mercato offre opportunità simultanee con rating A+, il bot apre posizioni modulando la size base del 10% con il moltiplicatore Bayesiano, fino a un tetto massimo di esposizione pari al 70% dell'equity totale (garantendo sempre un buffer liquido intoccabile del 30%).<br>
-                    <strong>• Registro Esecuzioni &amp; Storico Interattivo:</strong> Ogni posizione aperta registra motore, contesto (<code>context_key</code>) e parametri quantitativi di ingresso. Alla chiusura vengono calcolate MFE, MAE, Capture Efficiency ed Edge Ratio. Cliccando su un trade nello Storico Eseguiti si apre la <strong>scheda storica dedicata</strong> (non il pannello previsionale) con il grafico del periodo aperto e i dettagli sul perche di apertura e chiusura.<br>
+                    <strong>• Registro Esecuzioni &amp; Storico Interattivo:</strong> Ogni posizione aperta registra motore, contesto (<code>context_key</code>) e parametri quantitativi di ingresso. Alla chiusura vengono calcolate MFE, MAE, Capture Efficiency ed Edge Ratio. Cliccando su un trade nello Storico Eseguiti si apre la <strong>scheda storica dedicata</strong> con grafico <code>% PnL</code> (con soglie <strong>TP</strong> e <strong>SL</strong> originali se presenti), motivi specifici di apertura (orario, size, andamento pre-ingresso, indicatori), obiettivo atteso dal bot, motivo esatto di chiusura e considerazione finale su cosa ha funzionato o meno.<br>
                     <strong>• Integrazione Fondamentale Sentinella:</strong> La Sentinella analizza in tempo reale le disclosure istituzionali (Capitol Hill PTR) e le breaking news aziendali/downgrade. Gli asset con news flow negativo vengono automaticamente esclusi dai LONG; gli asset con catalyst positivi ricevono un Boost di priorità.<br>
                     <strong>• Scudo Macro SPY/BTC &amp; VIX Volatility Shield:</strong> Monitora BTC 4H/1H per le crypto e SPY con l'indice di volatilità VIX per Wall Street. Se il VIX è in ascesa (+2% o superiore a 24 punti) o in fase di shock, il regime azionario passa categoricamente a BEARISH vietando tassativamente qualsiasi acquisto LONG e proteggendo il capitale. Include il filtro di stabilizzazione per i primi 15 minuti di apertura a Wall Street (15:30-15:45 CET), il Ratchet Trailing Stop ATR e la nuova protezione <strong>Early BE + Peak Trailing + Time-Stop 6h</strong>.<br>
                     <strong>• <span data-tip-pos="top" data-tip="Early Break-Even (+0.20% a +0.55%), Peak Trailing continuo (0.75% arm / 0.35% gap) e Time-Stop 6h per trade in stallo.">Gestione Uscite Dinamica (Early BE, Peak Trail &amp; Time-Stop 6h):</span></strong> A <code>+0.55%</code> di profitto lo stop si sposta subito a <code>+0.20%</code> (Early BE, oltre le fee). Da <code>+0.75%</code> di picco MFE entra il <strong>Peak Trailing continuo</strong> con gap fisso <code>0.35%</code> dal massimo raggiunto (aggiornamento stop con passo minimo <code>0.08%</code> per evitare spam API). Su Bybit, se dopo <code>6 ore</code> il picco resta sotto <code>+0.40%</code> e il PnL sotto <code>+0.25%</code>, scatta il <strong>Time-Stop 6h</strong> per liberare capitale dai trade laterali.
@@ -2578,20 +2578,32 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         <span style="font-size: 10px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase;">Andamento PnL % (Apertura &rarr; Chiusura)</span>
                         <span id="ctm-chart-tf" class="badge mono" style="font-size: 9px; padding: 2px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.12); color: var(--apple-blue);">--</span>
                     </div>
-                    <div style="font-size: 10px; color: var(--text-tertiary); margin-bottom: 6px;">Sopra la linea blu (0%) eri in guadagno, sotto in perdita. Tocca il grafico per vedere orario e prezzo.</div>
-                    <div style="position: relative; height: 210px; width: 100%;">
+                    <div id="ctm-tpsl-row" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px;">
+                        <span id="ctm-tp-badge" class="badge mono" style="font-size: 9px; padding: 2px 7px; border-radius: 5px; background: rgba(48, 209, 88, 0.14); color: var(--apple-green);">TP: --</span>
+                        <span id="ctm-sl-badge" class="badge mono" style="font-size: 9px; padding: 2px 7px; border-radius: 5px; background: rgba(255, 69, 58, 0.14); color: var(--apple-red);">SL: --</span>
+                    </div>
+                    <div style="font-size: 10px; color: var(--text-tertiary); margin-bottom: 6px;">Linea blu = pareggio (0%). Linee verde/rossa = TP e SL pianificati. Tocca il grafico per vedere orario e prezzo.</div>
+                    <div style="position: relative; height: 225px; width: 100%;">
                         <canvas id="closedTradeChart"></canvas>
                     </div>
                 </div>
 
                 <div style="display: grid; grid-template-columns: 1fr; gap: 8px;">
                     <div style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 10px;">
-                        <div style="font-size: 10px; font-weight: 700; color: var(--apple-blue); text-transform: uppercase; margin-bottom: 4px;" data-tip-pos="top" data-tip="Motore strategico, contesto macro/volatilita e condizioni registrate all'apertura del trade.">Perche e stato aperto</div>
-                        <div id="ctm-entry-why" style="font-size: 11px; line-height: 1.45; color: var(--text-main);">Caricamento contesto di ingresso...</div>
+                        <div style="font-size: 10px; font-weight: 700; color: var(--apple-blue); text-transform: uppercase; margin-bottom: 4px;" data-tip-pos="top" data-tip="Motivi reali dell'apertura di questo trade: orario, size usata, andamento delle ore precedenti e segnali tecnici.">Perche e stato aperto (Motivi, Orario &amp; Size)</div>
+                        <div id="ctm-entry-why" style="font-size: 11px; line-height: 1.5; color: var(--text-main);">Caricamento contesto di ingresso...</div>
                     </div>
                     <div style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 10px;">
-                        <div style="font-size: 10px; font-weight: 700; color: var(--apple-amber); text-transform: uppercase; margin-bottom: 4px;" data-tip-pos="top" data-tip="Motivo esatto della chiusura (Early BE, Peak Trail, Time-Stop, TP/SL) e analisi post-mortem.">Perche e stato chiuso &amp; Post-Mortem</div>
-                        <div id="ctm-exit-why" style="font-size: 11px; line-height: 1.45; color: var(--text-main);">Caricamento analisi di uscita...</div>
+                        <div style="font-size: 10px; font-weight: 700; color: #A78BFA; text-transform: uppercase; margin-bottom: 4px;" data-tip-pos="top" data-tip="Target atteso (TP), rischio massimo (SL), rapporto R:R e gestione dinamica prevista al momento dell'ingresso.">Cosa si aspettava il bot</div>
+                        <div id="ctm-expected-why" style="font-size: 11px; line-height: 1.5; color: var(--text-main);">Caricamento aspettativa operativa...</div>
+                    </div>
+                    <div style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 10px;">
+                        <div style="font-size: 10px; font-weight: 700; color: var(--apple-amber); text-transform: uppercase; margin-bottom: 4px;" data-tip-pos="top" data-tip="Motivo esatto della chiusura (Early BE, Peak Trail, Time-Stop, TP/SL) ed escursione toccata.">Perche e stato chiuso</div>
+                        <div id="ctm-exit-why" style="font-size: 11px; line-height: 1.5; color: var(--text-main);">Caricamento analisi di uscita...</div>
+                    </div>
+                    <div id="ctm-verdict-box" style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 10px; padding: 10px;">
+                        <div id="ctm-verdict-title" style="font-size: 10px; font-weight: 700; color: var(--text-main); text-transform: uppercase; margin-bottom: 4px;" data-tip-pos="top" data-tip="Valutazione finale su cosa ha funzionato e cosa no rispetto al piano iniziale.">Considerazione finale: cosa e andato e cosa no</div>
+                        <div id="ctm-verdict-why" style="font-size: 11px; line-height: 1.5; color: var(--text-main);">Elaborazione verdetto...</div>
                         <div id="ctm-lesson" style="font-size: 10px; line-height: 1.4; color: var(--text-secondary); margin-top: 6px; border-top: 1px solid var(--border); padding-top: 6px; display: none;"></div>
                     </div>
                 </div>
@@ -4908,8 +4920,38 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 document.getElementById('ctm-mae').innerText = tr.mae_pct !== null && tr.mae_pct !== undefined ? `${Number(tr.mae_pct).toFixed(2)}%` : '--';
                 document.getElementById('ctm-capture').innerText = tr.capture_eff !== null && tr.capture_eff !== undefined ? `${Number(tr.capture_eff).toFixed(0)}%` : '--';
 
+                const tpBadge = document.getElementById('ctm-tp-badge');
+                const slBadge = document.getElementById('ctm-sl-badge');
+                if (tpBadge) {
+                    tpBadge.innerText = (tr.tp_pct !== null && tr.tp_pct !== undefined && Number(tr.tp_pct) > 0)
+                        ? `TP: +${Number(tr.tp_pct).toFixed(2)}% ($${Number(tr.tp_price || 0).toFixed(dec)})`
+                        : 'TP: non registrato';
+                }
+                if (slBadge) {
+                    slBadge.innerText = (tr.sl_pct !== null && tr.sl_pct !== undefined && Number(tr.sl_pct) > 0)
+                        ? `SL: -${Number(tr.sl_pct).toFixed(2)}% ($${Number(tr.sl_price || 0).toFixed(dec)})`
+                        : 'SL: non registrato';
+                }
+
                 document.getElementById('ctm-entry-why').innerHTML = escapeHtml(tr.entry_rationale || 'Nessun dettaglio di ingresso registrato.');
+                document.getElementById('ctm-expected-why').innerHTML = escapeHtml(tr.expected_rationale || 'Piano operativo standard con protezione dinamica.');
                 document.getElementById('ctm-exit-why').innerHTML = escapeHtml(tr.exit_rationale || 'Chiusura registrata su exchange.');
+                document.getElementById('ctm-verdict-why').innerHTML = escapeHtml(tr.verdict_rationale || 'Analisi non disponibile.');
+                const vBox = document.getElementById('ctm-verdict-box');
+                const vTitle = document.getElementById('ctm-verdict-title');
+                if (vBox && vTitle) {
+                    const tone = tr.verdict_tone || (pnlUsd >= 0 ? 'win' : 'loss');
+                    if (tone === 'win') {
+                        vBox.style.borderColor = 'rgba(48, 209, 88, 0.38)';
+                        vTitle.style.color = 'var(--apple-green)';
+                    } else if (tone === 'warn') {
+                        vBox.style.borderColor = 'rgba(255, 159, 10, 0.38)';
+                        vTitle.style.color = 'var(--apple-amber)';
+                    } else {
+                        vBox.style.borderColor = 'rgba(255, 69, 58, 0.38)';
+                        vTitle.style.color = 'var(--apple-red)';
+                    }
+                }
                 if (tr.learned_lesson) {
                     lessonEl.style.display = 'block';
                     lessonEl.innerHTML = `<strong>Lezione appresa:</strong> ${escapeHtml(tr.learned_lesson)}`;
@@ -4927,48 +4969,75 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     const pointRadii = series.map((_, i) => (i === 0 || i === series.length - 1) ? 5 : 0);
                     const pointColors = series.map((_, i) => (i === 0 ? '#0A84FF' : (i === series.length - 1 ? accent : 'transparent')));
 
+                    const datasets = [
+                        {
+                            label: 'Andamento %',
+                            data: pnlSeries,
+                            borderColor: accent,
+                            backgroundColor: (ctx) => {
+                                const ch = ctx.chart;
+                                const area = ch.chartArea;
+                                if (!area) return 'rgba(48, 209, 88, 0.10)';
+                                const yScale = ch.scales.y;
+                                const zeroPx = yScale ? yScale.getPixelForValue(0) : (area.top + area.bottom) / 2;
+                                const ratio = Math.max(0, Math.min(1, (zeroPx - area.top) / Math.max(1, area.bottom - area.top)));
+                                const grad = ch.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+                                grad.addColorStop(0, 'rgba(48, 209, 88, 0.28)');
+                                grad.addColorStop(ratio, 'rgba(48, 209, 88, 0.04)');
+                                grad.addColorStop(ratio, 'rgba(255, 69, 58, 0.04)');
+                                grad.addColorStop(1, 'rgba(255, 69, 58, 0.26)');
+                                return grad;
+                            },
+                            borderWidth: 2.2,
+                            pointRadius: pointRadii,
+                            pointBackgroundColor: pointColors,
+                            pointBorderColor: '#ffffff',
+                            pointBorderWidth: 1.5,
+                            pointHitRadius: 12,
+                            fill: { target: { value: 0 } },
+                            tension: 0.25,
+                        },
+                        {
+                            label: 'Pareggio (0%)',
+                            data: zeroLine,
+                            borderColor: 'rgba(10, 132, 255, 0.75)',
+                            borderWidth: 1.2,
+                            borderDash: [4, 4],
+                            pointRadius: 0,
+                            fill: false,
+                        },
+                    ];
+
+                    const tpVal = Number(tr.tp_pct || 0);
+                    const slVal = Number(tr.sl_pct || 0);
+                    if (tpVal > 0) {
+                        datasets.push({
+                            label: `TP (+${tpVal.toFixed(2)}%)`,
+                            data: series.map(() => tpVal),
+                            borderColor: 'rgba(48, 209, 88, 0.85)',
+                            borderWidth: 1.3,
+                            borderDash: [6, 4],
+                            pointRadius: 0,
+                            fill: false,
+                        });
+                    }
+                    if (slVal > 0) {
+                        datasets.push({
+                            label: `SL (-${slVal.toFixed(2)}%)`,
+                            data: series.map(() => -slVal),
+                            borderColor: 'rgba(255, 69, 58, 0.85)',
+                            borderWidth: 1.3,
+                            borderDash: [6, 4],
+                            pointRadius: 0,
+                            fill: false,
+                        });
+                    }
+
                     closedTradeChartInstance = new Chart(canvas.getContext('2d'), {
                         type: 'line',
                         data: {
                             labels: labels,
-                            datasets: [
-                                {
-                                    label: 'Andamento %',
-                                    data: pnlSeries,
-                                    borderColor: accent,
-                                    backgroundColor: (ctx) => {
-                                        const ch = ctx.chart;
-                                        const area = ch.chartArea;
-                                        if (!area) return 'rgba(48, 209, 88, 0.10)';
-                                        const yScale = ch.scales.y;
-                                        const zeroPx = yScale ? yScale.getPixelForValue(0) : (area.top + area.bottom) / 2;
-                                        const ratio = Math.max(0, Math.min(1, (zeroPx - area.top) / Math.max(1, area.bottom - area.top)));
-                                        const grad = ch.ctx.createLinearGradient(0, area.top, 0, area.bottom);
-                                        grad.addColorStop(0, 'rgba(48, 209, 88, 0.28)');
-                                        grad.addColorStop(ratio, 'rgba(48, 209, 88, 0.04)');
-                                        grad.addColorStop(ratio, 'rgba(255, 69, 58, 0.04)');
-                                        grad.addColorStop(1, 'rgba(255, 69, 58, 0.26)');
-                                        return grad;
-                                    },
-                                    borderWidth: 2.2,
-                                    pointRadius: pointRadii,
-                                    pointBackgroundColor: pointColors,
-                                    pointBorderColor: '#ffffff',
-                                    pointBorderWidth: 1.5,
-                                    pointHitRadius: 12,
-                                    fill: { target: { value: 0 } },
-                                    tension: 0.25,
-                                },
-                                {
-                                    label: 'Pareggio (0%)',
-                                    data: zeroLine,
-                                    borderColor: 'rgba(10, 132, 255, 0.75)',
-                                    borderWidth: 1.3,
-                                    borderDash: [5, 4],
-                                    pointRadius: 0,
-                                    fill: false,
-                                },
-                            ],
+                            datasets: datasets,
                         },
                         options: {
                             responsive: true,
@@ -4977,7 +5046,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             plugins: {
                                 legend: {
                                     display: true,
-                                    labels: { color: '#94a3b8', boxWidth: 10, font: { size: 10 } },
+                                    labels: { color: '#94a3b8', boxWidth: 10, font: { size: 9 } },
                                 },
                                 tooltip: {
                                     events: ['mousemove', 'mouseout', 'click'],
@@ -4994,7 +5063,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                                                 const p = Number(pt.pnl_pct || 0);
                                                 return `Risultato: ${p >= 0 ? '+' : ''}${p.toFixed(2)}% (Prezzo $${Number(pt.close).toFixed(dec)})`;
                                             }
-                                            return 'Linea di pareggio: 0.00%';
+                                            return ctx.dataset.label || '';
                                         }
                                     }
                                 }
@@ -5875,37 +5944,182 @@ def _decode_close_reason_it(reason: str) -> str:
     return f"Chiusura registrata con causale {reason}." if reason else "Chiusura registrata su exchange."
 
 
-def _build_entry_rationale_it(row: Dict[str, Any]) -> str:
-    engine = str(row.get("engine") or "").upper()
-    engine_map = {
-        "INTRADAY_MOMENTUM": "Breakout di momentum intraday (EMA/ADX/RSI con filtro anti-chase)",
-        "LIQUIDITY_SWEEP_MR": "Inversione Mean-Reversion su sweep di liquidita con conferma Order Flow CVD",
-        "TREND_PULLBACK_4H": "Ingresso su pullback del trend 4H allineato al ciclo",
-        "ORB_BREAKOUT": "Breakout dell'Opening Range iniziale",
-    }
-    parts = [engine_map.get(engine, f"Motore {engine}" if engine else "Segnale operativo registrato")]
-    ck = str(row.get("context_key") or "").split("|")
-    if len(ck) >= 6:
-        parts.append(f"Contesto: Macro {ck[2]}, Volatilita {ck[3]}, Sessione {ck[4]}")
+def _parse_entry_context(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if not row:
+        return {}
     raw_ctx = row.get("entry_context")
-    if raw_ctx:
-        try:
-            ctx = json.loads(raw_ctx) if isinstance(raw_ctx, str) else raw_ctx
-            if isinstance(ctx, dict):
-                extras = []
-                if ctx.get("reason"):
-                    extras.append(str(ctx["reason"]))
-                if ctx.get("rsi") is not None:
-                    extras.append(f"RSI {float(ctx['rsi']):.1f}")
-                if ctx.get("adx") is not None:
-                    extras.append(f"ADX {float(ctx['adx']):.1f}")
-                if ctx.get("confidence") is not None:
-                    extras.append(f"Confidenza {float(ctx['confidence']):.0f}%")
-                if extras:
-                    parts.append("Parametri: " + ", ".join(extras))
-        except Exception:
-            pass
-    return ". ".join(parts) + "."
+    if not raw_ctx:
+        return {}
+    try:
+        ctx = json.loads(raw_ctx) if isinstance(raw_ctx, str) else raw_ctx
+        return ctx if isinstance(ctx, dict) else {}
+    except Exception:
+        return {}
+
+
+def _build_entry_rationale_it(
+    row: Optional[Dict[str, Any]],
+    *,
+    symbol: str = "",
+    side_norm: str = "LONG",
+    entry_p: float = 0.0,
+    invested_q: float = 0.0,
+    fee_q: float = 0.0,
+    open_hhmm: str = "",
+    pre_change_pct: Optional[float] = None,
+    pre_atr_pct: Optional[float] = None,
+) -> str:
+    ctx = _parse_entry_context(row)
+    engine = str((row or {}).get("engine") or "").upper()
+    engine_map = {
+        "INTRADAY_MOMENTUM": "ha individuato una rottura di momentum intraday (spinta di prezzo e forza trend EMA/ADX/RSI)",
+        "LIQUIDITY_SWEEP_MR": "ha intercettato un eccesso di liquidita (Liquidity Sweep) con segnale di rimbalzo Mean-Reversion confermato dal flusso ordini",
+        "TREND_PULLBACK_4H": "e entrato su un ritracciamento controllato (Pullback 4H) a favore del trend principale",
+        "ORB_BREAKOUT": "ha seguito la rottura del range iniziale di sessione (Opening Range Breakout)",
+    }
+    dir_it = "rialzista (LONG)" if side_norm == "LONG" else "ribassista (SHORT)"
+    action_desc = engine_map.get(engine, f"ha attivato il motore {engine}" if engine else "ha eseguito un segnale operativo")
+
+    # Fascia oraria / sessione
+    ck = str((row or {}).get("context_key") or "").split("|")
+    session_name = ck[4] if len(ck) >= 5 and ck[4] else ""
+    session_map = {
+        "OVERNIGHT": "sessione asiatica/notturna",
+        "EUROPE": "sessione europea",
+        "US_OPEN": "apertura Wall Street",
+        "US": "sessione americana",
+    }
+    sess_it = f" ({session_map.get(session_name, session_name)})" if session_name else ""
+
+    lines = [
+        f"Alle {open_hhmm or '--:--'}{sess_it} il bot ha aperto un {dir_it} su {symbol or (row or {}).get('symbol', '')} a ${entry_p:.4f} perche {action_desc}."
+    ]
+
+    # Size e fee
+    if invested_q > 0:
+        size_note = "size standard"
+        if invested_q >= 25000:
+            size_note = "size elevata / multipla (alta convinzione)"
+        elif invested_q <= 1000:
+            size_note = "size contenuta"
+        lines.append(f"Size impiegata: ${invested_q:,.0f} ({size_note}, commissioni stimate ${fee_q:.2f}).")
+
+    # Andamento reale delle 2 ore precedenti
+    if pre_change_pct is not None:
+        move_dir = "salito" if pre_change_pct >= 0 else "sceso"
+        vol_txt = f" con oscillazione media di {pre_atr_pct:.2f}% per candela" if pre_atr_pct is not None else ""
+        lines.append(f"Andamento pre-ingresso (2h prima): il prezzo era {move_dir} del {abs(pre_change_pct):.2f}%{vol_txt}.")
+
+    # Motivi tecnici dal Trade Journal
+    signals = []
+    macro_b = str(ctx.get("macro_bias") or (ck[2] if len(ck) >= 3 else "")).upper()
+    if macro_b:
+        macro_it = {"BULLISH": "Rialzista", "BEARISH": "Ribassista", "NEUTRAL": "Neutrale"}.get(macro_b, macro_b)
+        signals.append(f"contesto macro {macro_it}")
+    if ctx.get("cycle_tempo"):
+        signals.append(f"ciclo {ctx['cycle_tempo']}")
+    if ctx.get("rsi") is not None:
+        rsi_v = float(ctx["rsi"])
+        rsi_zone = "ipervenduto" if rsi_v <= 35 else ("ipercomprato" if rsi_v >= 70 else "neutro/direzionale")
+        signals.append(f"RSI a {rsi_v:.1f} ({rsi_zone})")
+    if ctx.get("adx") is not None:
+        signals.append(f"forza trend ADX {float(ctx['adx']):.1f}")
+    if ctx.get("cvd_ratio") is not None and float(ctx["cvd_ratio"]) != 0:
+        signals.append(f"flusso ordini CVD {float(ctx['cvd_ratio']):.2f}x")
+    if ctx.get("vol_ratio") is not None and float(ctx["vol_ratio"]) > 0:
+        signals.append(f"volumi {float(ctx['vol_ratio']):.2f}x la media")
+    if ctx.get("confidence") is not None:
+        signals.append(f"confidenza modello {float(ctx['confidence']):.0f}%")
+    if ctx.get("reason"):
+        signals.append(str(ctx["reason"]))
+
+    if signals:
+        lines.append("Indicatori registrati all'apertura: " + ", ".join(signals) + ".")
+    elif ctx.get("historical_import"):
+        lines.append("Nota: questo trade proviene dalla sincronizzazione storica exchange, quindi i singoli indicatori di ingresso non erano stati salvati nel Journal locale.")
+
+    return " ".join(lines)
+
+
+def _build_expected_rationale_it(
+    row: Optional[Dict[str, Any]],
+    *,
+    side_norm: str,
+    entry_p: float,
+    tp_pct: Optional[float],
+    sl_pct: Optional[float],
+    tp_price: Optional[float],
+    sl_price: Optional[float],
+) -> str:
+    engine = str((row or {}).get("engine") or "").upper()
+    expect_map = {
+        "LIQUIDITY_SWEEP_MR": "Il bot si aspettava un rimbalzo rapido dopo l'eccesso di liquidita, puntando al rientro verso il valore medio.",
+        "INTRADAY_MOMENTUM": "Il bot si aspettava una continuazione impulsiva della spinta direzionale nelle ore successive.",
+        "TREND_PULLBACK_4H": "Il bot si aspettava la ripartenza del trend principale 4H dopo la pausa di ritracciamento.",
+        "ORB_BREAKOUT": "Il bot si aspettava un'espansione direzionale dopo la rottura del range iniziale.",
+    }
+    base = expect_map.get(engine, "Il bot si aspettava un movimento direzionale favorevole capace di superare le fee e raggiungere il target.")
+    parts = [base]
+    if tp_pct and sl_pct and tp_price and sl_price:
+        rr = tp_pct / max(0.01, sl_pct)
+        parts.append(
+            f"Piano iniziale: Take Profit a +{tp_pct:.2f}% (${tp_price:.4f}) e Stop Loss a -{sl_pct:.2f}% (${sl_price:.4f}), con rapporto Rischio/Rendimento 1:{rr:.1f}."
+        )
+    else:
+        parts.append("I livelli numerici esatti di TP/SL non risultano salvati nel Journal per questo eseguito storico.")
+    parts.append("Gestione attiva prevista: messa in sicurezza a +0.20% dopo +0.55% (Early BE) e trailing dal picco da +0.75% con gap 0.35%.")
+    return " ".join(parts)
+
+
+def _build_verdict_rationale_it(
+    *,
+    final_pct: float,
+    mfe_f: Optional[float],
+    mae_f: Optional[float],
+    cap_f: Optional[float],
+    tp_pct: Optional[float],
+    close_reason: str,
+    post_mortem: str,
+) -> tuple[str, str]:
+    r_up = str(close_reason or "").upper()
+    if final_pct >= 0.45:
+        tone = "win"
+        verdict = (
+            f"Cosa e andato bene: direzione corretta e buona esecuzione (+{final_pct:.2f}% finale). "
+            + (f"Il trade ha catturato circa il {cap_f:.0f}% del picco massimo (+{mfe_f:.2f}%), tenendo il drawdown contenuto ({mae_f:.2f}%)." if (mfe_f is not None and mae_f is not None and cap_f is not None) else "")
+        )
+    elif final_pct >= 0.0:
+        tone = "warn"
+        if mfe_f is not None and mfe_f >= 0.50:
+            tp_gap = f" senza riuscire a raggiungere il target (+{tp_pct:.2f}%)" if tp_pct else ""
+            verdict = (
+                f"Cosa e andato: l'idea di ingresso era giusta perche il prezzo e arrivato fino a +{mfe_f:.2f}%. "
+                f"Cosa non e andato: ha poi ritracciato prima del target{tp_gap}, ma le regole di protezione hanno salvato il capitale chiudendo in positivo (+{final_pct:.2f}%)."
+            )
+        else:
+            verdict = (
+                f"Trade chiuso vicino al pareggio (+{final_pct:.2f}%): il mercato non ha sviluppato abbastanza spinta, ma l'uscita prudente ha evitato una perdita."
+            )
+    else:
+        tone = "loss"
+        if "TIME_STOP" in r_up:
+            verdict = (
+                f"Cosa non e andato: il trade e rimasto bloccato in lateralita senza mai prendere slancio (picco massimo +{mfe_f:.2f}%). "
+                "Il Time-Stop ha chiuso per evitare di tenere capitale immobilizzato."
+            ) if mfe_f is not None else "Trade bloccato in lateralita e chiuso per Time-Stop."
+        elif mfe_f is not None and mfe_f >= 0.50:
+            verdict = (
+                f"Cosa e andato: l'ingresso iniziale aveva visto la direzione giusta (picco +{mfe_f:.2f}%). "
+                f"Cosa non e andato: il movimento si e invertito prima che lo stop proteggesse il guadagno, chiudendo a {final_pct:.2f}%."
+            )
+        else:
+            verdict = (
+                f"Cosa non e andato: il prezzo e andato contro quasi subito (picco massimo +{mfe_f:.2f}%, peggior punto {mae_f:.2f}%), invalidando l'ipotesi di apertura."
+            ) if (mfe_f is not None and mae_f is not None) else f"Il prezzo ha invalidato l'ipotesi di ingresso chiudendo a {final_pct:.2f}%."
+
+    if post_mortem:
+        verdict = f"{verdict} {post_mortem}"
+    return verdict.strip(), tone
 
 
 async def handle_trade_history_detail_api(request):
@@ -5931,28 +6145,38 @@ async def handle_trade_history_detail_api(request):
         rows = [
             dict(r)
             for r in conn.execute(
-                "SELECT * FROM trade_journal WHERE broker = ? AND symbol = ? AND status = 'CLOSED' ORDER BY closed_at DESC LIMIT 30",
+                "SELECT * FROM trade_journal WHERE broker = ? AND symbol = ? AND status = 'CLOSED' ORDER BY closed_at DESC LIMIT 40",
                 (broker, symbol),
             ).fetchall()
         ]
         conn.close()
         if rows:
+            def _richness(r: Dict[str, Any]) -> int:
+                ctx = _parse_entry_context(r)
+                score = 0
+                if not ctx.get("historical_import"):
+                    score += 10
+                if ctx.get("tp_pct") or ctx.get("sl_pct"):
+                    score += 5
+                if ctx.get("rsi") is not None or ctx.get("macro_bias"):
+                    score += 3
+                return score
+
             if updated_ms > 0:
-                best = None
-                best_diff = 10**15
+                candidates = []
                 for r in rows:
                     try:
                         c_ms = int(datetime.fromisoformat(str(r.get("closed_at") or "").replace("Z", "+00:00")).timestamp() * 1000)
                     except Exception:
                         c_ms = 0
                     diff = abs(c_ms - updated_ms)
-                    if diff < best_diff:
-                        best_diff = diff
-                        best = r
-                if best and best_diff <= 30 * 60 * 1000:
-                    matched = best
+                    if diff <= 30 * 60 * 1000:
+                        candidates.append((-_richness(r), diff, r))
+                if candidates:
+                    candidates.sort(key=lambda x: (x[0], x[1]))
+                    matched = candidates[0][2]
             if matched is None:
-                matched = rows[0]
+                matched = sorted(rows, key=lambda r: -_richness(r))[0]
     except Exception:
         matched = None
 
@@ -5983,7 +6207,6 @@ async def handle_trade_history_detail_api(request):
         mfe_val = matched.get("mfe_pct")
         mae_val = matched.get("mae_pct")
         cap_val = matched.get("capture_eff")
-        entry_why = _build_entry_rationale_it(matched)
         post_mortem = str(matched.get("post_mortem_analysis") or "")
         lesson = str(matched.get("learned_lesson") or "")
     else:
@@ -5995,14 +6218,23 @@ async def handle_trade_history_detail_api(request):
         mfe_val = None
         mae_val = None
         cap_val = None
-        dir_it = "rialzista (LONG)" if side_norm == "LONG" else "ribassista (SHORT)"
-        open_hhmm = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%H:%M")
-        entry_why = (
-            f"Alle {open_hhmm} il bot ha aperto una posizione {dir_it} su {symbol} "
-            f"investendo ${invested_q:,.0f} al prezzo di ${entry_p:.4f}."
-        )
         post_mortem = ""
         lesson = ""
+
+    ctx_parsed = _parse_entry_context(matched)
+    tp_pct = float(ctx_parsed["tp_pct"]) if ctx_parsed.get("tp_pct") else None
+    sl_pct = float(ctx_parsed["sl_pct"]) if ctx_parsed.get("sl_pct") else None
+    if tp_pct is not None and tp_pct <= 0:
+        tp_pct = None
+    if sl_pct is not None and sl_pct <= 0:
+        sl_pct = None
+    tp_price = None
+    sl_price = None
+    if entry_p > 0:
+        if tp_pct is not None:
+            tp_price = entry_p * (1.0 + tp_pct / 100.0) if side_norm == "LONG" else entry_p * (1.0 - tp_pct / 100.0)
+        if sl_pct is not None:
+            sl_price = entry_p * (1.0 - sl_pct / 100.0) if side_norm == "LONG" else entry_p * (1.0 + sl_pct / 100.0)
 
     dur_sec = max(60, int((closed_ms - opened_ms) / 1000))
     hours = dur_sec // 3600
@@ -6010,6 +6242,7 @@ async def handle_trade_history_detail_api(request):
     dur_label = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
     open_dt_str = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%d/%m %H:%M")
     close_dt_str = datetime.fromtimestamp(closed_ms / 1000.0).strftime("%d/%m %H:%M")
+    open_hhmm = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%H:%M")
 
     if dur_sec <= 2 * 3600:
         bybit_iv, yf_iv, iv_label = "1", "1m", "Ogni 1 minuto"
@@ -6029,17 +6262,25 @@ async def handle_trade_history_detail_api(request):
         pts = []
         hi_pcts = []
         lo_pcts = []
+        pre_closes = []
+        pre_ranges = []
+        pre_start_ms = opened_ms - 2 * 3600 * 1000
         if broker == "BYBIT":
             try:
                 from pybit.unified_trading import HTTP as PybitHTTP
                 sess = PybitHTTP(testnet=False)
-                res = sess.get_kline(category="linear", symbol=symbol, interval=bybit_iv, start=opened_ms, end=closed_ms, limit=200)
+                res = sess.get_kline(category="linear", symbol=symbol, interval=bybit_iv, start=pre_start_ms, end=closed_ms, limit=250)
                 lst = res.get("result", {}).get("list", []) or []
                 for row in sorted(lst, key=lambda x: int(x[0])):
                     ts_i = int(row[0])
                     hi_p = float(row[2])
                     lo_p = float(row[3])
                     cl_p = float(row[4])
+                    if ts_i < opened_ms:
+                        pre_closes.append(cl_p)
+                        if cl_p > 0:
+                            pre_ranges.append((hi_p - lo_p) / cl_p * 100.0)
+                        continue
                     hi_pcts.append(_calc_pct(hi_p))
                     lo_pcts.append(_calc_pct(lo_p))
                     pts.append({
@@ -6053,7 +6294,7 @@ async def handle_trade_history_detail_api(request):
         else:
             try:
                 import yfinance as yf
-                s_dt = datetime.fromtimestamp(opened_ms / 1000.0, tz=_tz.utc)
+                s_dt = datetime.fromtimestamp(pre_start_ms / 1000.0, tz=_tz.utc)
                 e_dt = datetime.fromtimestamp(closed_ms / 1000.0, tz=_tz.utc)
                 df = yf.download(symbol, start=s_dt, end=e_dt, interval=yf_iv, progress=False)
                 if df is not None and not df.empty:
@@ -6066,9 +6307,16 @@ async def handle_trade_history_detail_api(request):
                             cl_v = cl_v.iloc[0]
                             hi_v = hi_v.iloc[0]
                             lo_v = lo_v.iloc[0]
-                        hi_pcts.append(_calc_pct(float(hi_v)))
-                        lo_pcts.append(_calc_pct(float(lo_v)))
                         cl_p = float(cl_v)
+                        hi_p = float(hi_v)
+                        lo_p = float(lo_v)
+                        if ts_i < opened_ms:
+                            pre_closes.append(cl_p)
+                            if cl_p > 0:
+                                pre_ranges.append((hi_p - lo_p) / cl_p * 100.0)
+                            continue
+                        hi_pcts.append(_calc_pct(hi_p))
+                        lo_pcts.append(_calc_pct(lo_p))
                         pts.append({
                             "t": ts_i,
                             "label": datetime.fromtimestamp(ts_i / 1000.0).strftime("%H:%M"),
@@ -6077,14 +6325,20 @@ async def handle_trade_history_detail_api(request):
                         })
             except Exception:
                 pass
-        return pts, hi_pcts, lo_pcts
+        pre_chg = None
+        pre_atr = None
+        if len(pre_closes) >= 2 and pre_closes[0] > 0:
+            pre_chg = (pre_closes[-1] - pre_closes[0]) / pre_closes[0] * 100.0
+        if pre_ranges:
+            pre_atr = sum(pre_ranges) / len(pre_ranges)
+        return pts, hi_pcts, lo_pcts, pre_chg, pre_atr
 
-    series, hi_pcts, lo_pcts = await asyncio.to_thread(_fetch_series_sync)
+    series, hi_pcts, lo_pcts, pre_chg_pct, pre_atr_pct = await asyncio.to_thread(_fetch_series_sync)
 
     # Ancora il punto iniziale (0.00% all'ingresso) e finale (uscita reale)
     final_pct = ((pnl_q / invested_q) * 100.0) if invested_q > 0 else _calc_pct(exit_p)
     if entry_p > 0:
-        open_lbl = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%H:%M")
+        open_lbl = open_hhmm
         close_lbl = datetime.fromtimestamp(closed_ms / 1000.0).strftime("%H:%M")
         if not series or abs(series[0]["t"] - opened_ms) > 60000:
             series.insert(0, {"t": opened_ms, "label": open_lbl, "close": entry_p, "pnl_pct": 0.0})
@@ -6105,7 +6359,31 @@ async def handle_trade_history_detail_api(request):
     if cap_val is None and mfe_val is not None and float(mfe_val) > 0.05:
         cap_val = max(0.0, min(100.0, (final_pct / float(mfe_val)) * 100.0))
 
-    # Spiegazione chiara in italiano su com'e andato e perche e stato chiuso
+    mfe_f = float(mfe_val) if mfe_val is not None else None
+    mae_f = float(mae_val) if mae_val is not None else None
+    cap_f = float(cap_val) if cap_val is not None else None
+
+    entry_why = _build_entry_rationale_it(
+        matched,
+        symbol=symbol,
+        side_norm=side_norm,
+        entry_p=entry_p,
+        invested_q=invested_q,
+        fee_q=fee_q,
+        open_hhmm=open_hhmm,
+        pre_change_pct=pre_chg_pct,
+        pre_atr_pct=pre_atr_pct,
+    )
+    expected_why = _build_expected_rationale_it(
+        matched,
+        side_norm=side_norm,
+        entry_p=entry_p,
+        tp_pct=tp_pct,
+        sl_pct=sl_pct,
+        tp_price=tp_price,
+        sl_price=sl_price,
+    )
+
     exit_parts = []
     if close_reason:
         exit_parts.append(_decode_close_reason_it(close_reason))
@@ -6117,18 +6395,20 @@ async def handle_trade_history_detail_api(request):
         else:
             exit_parts.append("Chiusura in stop di protezione: il prezzo e andato contro la direzione attesa e il trade e stato fermato per limitare i danni.")
 
-    if mfe_val is not None and mae_val is not None:
-        mfe_f = float(mfe_val)
-        mae_f = float(mae_val)
+    if mfe_f is not None and mae_f is not None:
         exit_parts.append(
             f"Durante {dur_label} di apertura ha toccato un picco massimo di +{mfe_f:.2f}% e un punto peggiore di {mae_f:.2f}%."
         )
-        if mfe_f >= 0.55 and final_pct < mfe_f * 0.45:
-            exit_parts.append(
-                f"Il guadagno finale ({final_pct:+.2f}%) e stato inferiore al picco (+{mfe_f:.2f}%) perche il prezzo ha ritracciato prima del target."
-            )
-    if post_mortem:
-        exit_parts.append(post_mortem)
+
+    verdict_why, verdict_tone = _build_verdict_rationale_it(
+        final_pct=final_pct,
+        mfe_f=mfe_f,
+        mae_f=mae_f,
+        cap_f=cap_f,
+        tp_pct=tp_pct,
+        close_reason=close_reason,
+        post_mortem=post_mortem,
+    )
 
     trade_info = {
         "symbol": symbol,
@@ -6137,11 +6417,18 @@ async def handle_trade_history_detail_api(request):
         "entry_price": entry_p,
         "exit_price": exit_p,
         "engine": engine_val,
-        "mfe_pct": round(float(mfe_val), 2) if mfe_val is not None else None,
-        "mae_pct": round(float(mae_val), 2) if mae_val is not None else None,
-        "capture_eff": round(float(cap_val), 0) if cap_val is not None else None,
+        "tp_pct": round(tp_pct, 2) if tp_pct is not None else None,
+        "sl_pct": round(sl_pct, 2) if sl_pct is not None else None,
+        "tp_price": tp_price,
+        "sl_price": sl_price,
+        "mfe_pct": round(mfe_f, 2) if mfe_f is not None else None,
+        "mae_pct": round(mae_f, 2) if mae_f is not None else None,
+        "capture_eff": round(cap_f, 0) if cap_f is not None else None,
         "entry_rationale": entry_why,
+        "expected_rationale": expected_why,
         "exit_rationale": " ".join(exit_parts),
+        "verdict_rationale": verdict_why,
+        "verdict_tone": verdict_tone,
         "learned_lesson": lesson,
         "duration_label": dur_label,
         "time_range_label": f"{open_dt_str} -> {close_dt_str}",
