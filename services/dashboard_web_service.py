@@ -1626,7 +1626,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             <!-- Timeframe Selector Pills -->
             <div class="tf-pills-row mono">
                 <button class="tf-pill active" id="btn-tf-3s" onclick="setTimeframe('3s')" data-tip="Live: ultimi 5 minuti in tempo reale">3S</button>
-                <button class="tf-pill" id="btn-tf-1m" onclick="setTimeframe('1m')" data-tip="Ultima 1 ora (campionamento al minuto)">1M</button>
+                <button class="tf-pill" id="btn-tf-5m" onclick="setTimeframe('5m')" data-tip="Ultime 6 ore (campionamento ogni 5 minuti)">5M</button>
                 <button class="tf-pill" id="btn-tf-1h" onclick="setTimeframe('1h')" data-tip="Ultime 48 ore (campionamento ogni 30 min)">1H</button>
                 <button class="tf-pill" id="btn-tf-1d" onclick="setTimeframe('1d')" data-tip="Ultime 24 ore esatte (campionamento ogni 15 min)">1D</button>
                 <button class="tf-pill" id="btn-tf-1w" onclick="setTimeframe('1w')" data-tip="Ultimi 7 giorni esatti (campionamento orario)">1W</button>
@@ -6282,9 +6282,9 @@ async def handle_trade_history_detail_api(request):
     close_dt_str = datetime.fromtimestamp(closed_ms / 1000.0).strftime("%d/%m %H:%M")
     open_hhmm = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%H:%M")
 
-    if dur_sec <= 2 * 3600:
+    if dur_sec <= 20 * 60:
         bybit_iv, yf_iv, iv_label = "1", "1m", "Ogni 1 minuto"
-    elif dur_sec <= 10 * 3600:
+    elif dur_sec <= 12 * 3600:
         bybit_iv, yf_iv, iv_label = "5", "5m", "Ogni 5 minuti"
     elif dur_sec <= 36 * 3600:
         bybit_iv, yf_iv, iv_label = "15", "15m", "Ogni 15 minuti"
