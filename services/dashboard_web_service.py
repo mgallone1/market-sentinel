@@ -1667,8 +1667,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     <span id="qlabel-1">Volume</span>
                     <strong id="metric-volume">$0</strong>
                 </div>
-                <div class="quick-metric-cell" id="qcell-2" data-tip="Profit &amp; Loss netto consolidato delle operazioni chiuse">
-                    <span id="qlabel-2">PnL Chiuso</span>
+                <div class="quick-metric-cell" id="qcell-2" data-tip="Profitto/Perdita netto degli ultimi 50 trade chiusi (finestra mobile exchange). Nota: se un vecchio trade positivo esce dai 50, il totale puo calare anche con gli ultimi trade verdi.">
+                    <span id="qlabel-2">PnL Chiuso (50)</span>
                     <strong id="metric-realized">$0.00</strong>
                 </div>
                 <div class="quick-metric-cell" id="qcell-3" data-tip="Percentuale di operazioni chiuse con profitto positivo">
@@ -2169,7 +2169,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     <strong>• Total Equity:</strong> Somma a prezzi di mercato correnti tutti gli asset del conto (1 BTC spot, 1 ETH spot, 50,000 USDC e USDT disponibili).<br>
                     <strong>• Margine Libero USDT:</strong> Liquidità cash non impegnata in posizioni aperte, pronta per nuovi ordini derivati.<br>
                     <strong>• Accreditamento Profitti:</strong> I guadagni delle posizioni chiuse incrementano direttamente il saldo USDT disponibile.<br>
-                    <strong>• Storico Trade:</strong> Riporta la colonna <strong>Investito ($)</strong> (~$15,000, 10% equity), <strong>PnL Netto</strong> e <strong>Resa %</strong> con <strong>Trade Medio</strong>.
+                    <strong>• Storico Trade &amp; Grafico PnL Operativo:</strong> Il grafico principale in modalita <code>PnL Operativo</code> parte sempre da <code>0</code> all'inizio del periodo selezionato (verde se in crescita nel periodo, rosso se in calo) mantenendo la stessa unita (<code>%</code> o <code>$</code>) su tutte le linee. Il box <strong>PnL Chiuso (50)</strong> mostra la somma degli ultimi 50 trade chiusi dall'exchange (finestra mobile: quando un vecchio trade positivo esce dai 50, il totale puo scendere anche dopo chiusure verdi). La tabella Storico Trade riporta <strong>Investito ($)</strong>, <strong>PnL Netto</strong> e <strong>Resa %</strong>.
                 </div>
             </div>
 
@@ -3136,27 +3136,35 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         pnl = snapshots.map(s => 0);
                         pnlName = 'Benchmark Flat ($)';
                     } else if (currentInstance === 'bybit') {
-                        // Per Bybit: Net Trading PnL (realizzato + non realizzato derivati)
+                        // Per Bybit: variazione Net Trading PnL relativa all'inizio della finestra selezionata (parte da 0)
+                        const baseNet = (snapshots[0].cumulative_realized_pnl || 0) + (snapshots[0].unrealized_pnl || 0);
+                        const baseClosed = snapshots[0].cumulative_realized_pnl || 0;
                         if (chartMode === 'pct') {
-                            equity = snapshots.map(s => parseFloat(((s.cumulative_realized_pnl + (s.unrealized_pnl || 0)) / baseEq * 100).toFixed(3)));
-                            labelName = 'Trading PnL Bybit (%)';
+                            equity = snapshots.map(s => parseFloat((((s.cumulative_realized_pnl + (s.unrealized_pnl || 0)) - baseNet) / baseEq * 100).toFixed(3)));
+                            pnl = snapshots.map(s => parseFloat(((s.cumulative_realized_pnl - baseClosed) / baseEq * 100).toFixed(3)));
+                            labelName = 'Trading PnL Periodo (%)';
+                            pnlName = 'PnL Chiuso Periodo (%)';
                         } else {
-                            equity = snapshots.map(s => parseFloat((s.cumulative_realized_pnl + (s.unrealized_pnl || 0)).toFixed(2)));
-                            labelName = 'Trading PnL Bybit ($)';
+                            equity = snapshots.map(s => parseFloat(((s.cumulative_realized_pnl + (s.unrealized_pnl || 0)) - baseNet).toFixed(2)));
+                            pnl = snapshots.map(s => parseFloat((s.cumulative_realized_pnl - baseClosed).toFixed(2)));
+                            labelName = 'Trading PnL Periodo ($)';
+                            pnlName = 'PnL Chiuso Periodo ($)';
                         }
-                        pnl = snapshots.map(s => parseFloat(s.cumulative_realized_pnl.toFixed(2)));
-                        pnlName = 'PnL Chiuso Bybit ($)';
                     } else {
-                        // Consolidato
+                        // Consolidato relativo all'inizio del periodo
+                        const baseNet = (snapshots[0].cumulative_realized_pnl || 0) + (snapshots[0].unrealized_pnl || 0);
+                        const baseClosed = snapshots[0].cumulative_realized_pnl || 0;
                         if (chartMode === 'pct') {
                             equity = snapshots.map(s => parseFloat(((s.total_equity - baseEq) / baseEq * 100).toFixed(3)));
+                            pnl = snapshots.map(s => parseFloat(((s.cumulative_realized_pnl - baseClosed) / baseEq * 100).toFixed(3)));
                             labelName = 'Rendimento Consolidato (%)';
+                            pnlName = 'PnL Chiuso Periodo (%)';
                         } else {
-                            equity = snapshots.map(s => parseFloat((s.cumulative_realized_pnl + (s.unrealized_pnl || 0)).toFixed(2)));
-                            labelName = 'Trading Net PnL Totale ($)';
+                            equity = snapshots.map(s => parseFloat(((s.cumulative_realized_pnl + (s.unrealized_pnl || 0)) - baseNet).toFixed(2)));
+                            pnl = snapshots.map(s => parseFloat((s.cumulative_realized_pnl - baseClosed).toFixed(2)));
+                            labelName = 'Trading Net PnL Periodo ($)';
+                            pnlName = 'PnL Chiuso Periodo ($)';
                         }
-                        pnl = snapshots.map(s => parseFloat(s.cumulative_realized_pnl.toFixed(2)));
-                        pnlName = 'PnL Chiuso ($)';
                     }
                 } else if (chartMode === 'pct') {
                     // Modalità %: calcola la variazione percentuale progressiva rispetto all'inizio del grafico
