@@ -1112,40 +1112,39 @@ DASHBOARD_HTML = """<!DOCTYPE html>
 
         /* Apple Sheet Grabber / Drag Handle */
         .sheet-grabber {
-            width: 36px;
+            width: 44px;
             height: 5px;
-            border-radius: 2.5px;
-            background: rgba(255, 255, 255, 0.3);
-            margin: 0 auto 12px auto;
+            border-radius: 3px;
+            background: rgba(255, 255, 255, 0.36);
+            margin: 2px auto 12px auto;
+            position: relative;
+            cursor: grab;
+            touch-action: none;
+        }
+        .sheet-grabber::after {
+            content: '';
+            position: absolute;
+            top: -14px;
+            left: -28px;
+            right: -28px;
+            bottom: -12px;
         }
         [data-theme="light"] .sheet-grabber {
-            background: rgba(0, 0, 0, 0.2);
+            background: rgba(0, 0, 0, 0.24);
         }
 
         /* MODAL STYLES */
+        body.modal-open {
+            overflow: hidden !important;
+            touch-action: none;
+        }
         .modal-overlay {
-            position: fixed;
-            top: 0; left: 0; right: 0; bottom: 0;
-            background: rgba(0, 0, 0, 0.75);
-            backdrop-filter: blur(15px);
-            -webkit-backdrop-filter: blur(15px);
-            z-index: 100000;
-            display: none;
-            align-items: center;
-            justify-content: center;
-            padding: 16px;
+            overscroll-behavior: contain;
         }
         .modal-overlay.show, .modal-overlay.active { display: flex; }
         .modal-card {
-            background: var(--surface-elevated);
-            border: 0.5px solid var(--border);
-            border-radius: 20px;
-            max-width: 540px;
-            width: 100%;
-            max-height: 90vh;
-            overflow-y: auto;
-            box-shadow: var(--shadow-float);
-            padding: 16px;
+            overscroll-behavior: contain;
+            touch-action: pan-y;
         }
         .modal-header {
             display: flex;
@@ -1154,15 +1153,23 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             border-bottom: 0.5px solid var(--border-subtle);
             padding-bottom: 10px;
             margin-bottom: 12px;
+            touch-action: none;
+            user-select: none;
         }
         .modal-close-btn {
             background: var(--surface-glass);
-            border: none;
-            color: var(--text-secondary);
+            border: 0.5px solid var(--border);
+            color: var(--text-main);
             font-size: 20px;
+            line-height: 1;
             border-radius: 50%;
-            width: 28px;
-            height: 28px;
+            width: 36px;
+            height: 36px;
+            min-width: 36px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
             cursor: pointer;
         }
         .forecast-chart-container {
@@ -4610,6 +4617,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
         async function openTradeModal(symbol, side, entry, mark) {
             const modal = document.getElementById('trade-modal');
             modal.classList.add('active');
+            lockBodyScroll();
 
             currentModalSymbol = symbol;
             currentModalSide = side;
@@ -4764,12 +4772,110 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             }
         }
 
+        let _lockedScrollY = 0;
+        let _bodyScrollLocked = false;
+
+        function lockBodyScroll() {
+            if (_bodyScrollLocked) return;
+            _lockedScrollY = window.scrollY || window.pageYOffset || 0;
+            _bodyScrollLocked = true;
+            document.body.classList.add('modal-open');
+            document.body.style.position = 'fixed';
+            document.body.style.top = `-${_lockedScrollY}px`;
+            document.body.style.left = '0';
+            document.body.style.right = '0';
+            document.body.style.width = '100%';
+        }
+
+        function unlockBodyScroll() {
+            if (!_bodyScrollLocked) return;
+            _bodyScrollLocked = false;
+            document.body.classList.remove('modal-open');
+            document.body.style.position = '';
+            document.body.style.top = '';
+            document.body.style.left = '';
+            document.body.style.right = '';
+            document.body.style.width = '';
+            window.scrollTo(0, _lockedScrollY);
+        }
+
+        function attachSheetSwipeDismiss(modalId, closeFn) {
+            const modal = document.getElementById(modalId);
+            if (!modal || modal.dataset.swipeBound === '1') return;
+            modal.dataset.swipeBound = '1';
+            const card = modal.querySelector('.modal-card');
+            const grabber = modal.querySelector('.sheet-grabber');
+            const header = modal.querySelector('.modal-header');
+            if (!card) return;
+
+            let startY = 0;
+            let currentDy = 0;
+            let dragging = false;
+            let startTime = 0;
+            let fromHandle = false;
+
+            const onStart = (ev) => {
+                if (!ev.touches || ev.touches.length !== 1) return;
+                if (ev.target && ev.target.closest && ev.target.closest('.modal-close-btn')) return;
+                fromHandle = !!(
+                    (grabber && (ev.target === grabber || grabber.contains(ev.target))) ||
+                    (header && (ev.target === header || header.contains(ev.target)))
+                );
+                if (!fromHandle && card.scrollTop > 2) return;
+                startY = ev.touches[0].clientY;
+                currentDy = 0;
+                startTime = Date.now();
+                dragging = true;
+                card.style.transition = 'none';
+            };
+
+            const onMove = (ev) => {
+                if (!dragging || !ev.touches || ev.touches.length !== 1) return;
+                const dy = ev.touches[0].clientY - startY;
+                if (dy > 0) {
+                    currentDy = dy;
+                    card.style.transform = `translateY(${dy}px)`;
+                    if (ev.cancelable) ev.preventDefault();
+                } else if (!fromHandle) {
+                    dragging = false;
+                    card.style.transition = '';
+                    card.style.transform = '';
+                }
+            };
+
+            const onEnd = () => {
+                if (!dragging) return;
+                dragging = false;
+                card.style.transition = '';
+                const elapsed = Math.max(1, Date.now() - startTime);
+                const velocity = currentDy / elapsed;
+                if (currentDy > 85 || (currentDy > 28 && velocity > 0.45)) {
+                    card.style.transform = '';
+                    closeFn();
+                } else {
+                    card.style.transform = '';
+                }
+                currentDy = 0;
+            };
+
+            if (grabber) {
+                grabber.addEventListener('click', () => closeFn());
+            }
+            card.addEventListener('touchstart', onStart, { passive: true });
+            card.addEventListener('touchmove', onMove, { passive: false });
+            card.addEventListener('touchend', onEnd, { passive: true });
+            card.addEventListener('touchcancel', onEnd, { passive: true });
+        }
+
         function closeTradeModal(e) {
             if (e && e.target && e.target !== document.getElementById('trade-modal') && !e.target.classList.contains('modal-close-btn')) {
                 return;
             }
             const modal = document.getElementById('trade-modal');
-            modal.classList.remove('active');
+            const card = modal ? modal.querySelector('.modal-card') : null;
+            if (card) card.style.transform = '';
+            if (modal) modal.classList.remove('active');
+            unlockBodyScroll();
             if (forecastChartInstance) {
                 forecastChartInstance.destroy();
                 forecastChartInstance = null;
@@ -4783,12 +4889,18 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 return;
             }
             const modal = document.getElementById('closed-trade-modal');
+            const card = modal ? modal.querySelector('.modal-card') : null;
+            if (card) card.style.transform = '';
             if (modal) modal.classList.remove('active');
+            unlockBodyScroll();
             if (closedTradeChartInstance) {
                 closedTradeChartInstance.destroy();
                 closedTradeChartInstance = null;
             }
         }
+
+        attachSheetSwipeDismiss('trade-modal', closeTradeModal);
+        attachSheetSwipeDismiss('closed-trade-modal', closeClosedTradeModal);
 
         async function openClosedTradeModal(idx) {
             const list = Array.isArray(window._CLOSED_TRADES_CACHE) ? window._CLOSED_TRADES_CACHE : [];
@@ -4798,6 +4910,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             const modal = document.getElementById('closed-trade-modal');
             if (!modal) return;
             modal.classList.add('active');
+            lockBodyScroll();
 
             const sym = String(c.symbol || '');
             const broker = String(c.broker || 'BYBIT').toUpperCase();
