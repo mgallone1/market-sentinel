@@ -2578,10 +2578,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 </div>
 
                 <div style="background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 12px; padding: 10px; margin-bottom: 10px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <span style="font-size: 10px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase;">Andamento Prezzo Durante Il Trade</span>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 6px; flex-wrap: wrap;">
+                        <span style="font-size: 10px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase;">Andamento PnL % (Apertura &rarr; Chiusura)</span>
                         <span id="ctm-chart-tf" class="badge mono" style="font-size: 9px; padding: 2px 6px; border-radius: 4px; background: rgba(59, 130, 246, 0.12); color: var(--apple-blue);">--</span>
                     </div>
+                    <div style="font-size: 10px; color: var(--text-tertiary); margin-bottom: 6px;">Sopra la linea blu (0%) eri in guadagno, sotto in perdita. Tocca il grafico per vedere orario e prezzo.</div>
                     <div style="position: relative; height: 210px; width: 100%;">
                         <canvas id="closedTradeChart"></canvas>
                     </div>
@@ -4922,6 +4923,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             const pnlUsd = parseFloat(c.closedPnl || 0);
             const invested = parseFloat(c.cumEntryValue || 0) || (parseFloat(c.closedSize || 0) * ep);
             const fee = parseFloat(c.openFee || 0) + parseFloat(c.closeFee || 0);
+            const createdMs = parseInt(c.createdTime || 0, 10) || 0;
             const updatedMs = parseInt(c.updatedTime || 0, 10) || 0;
             const dec = broker === 'ALPACA' ? 2 : (ep >= 10 ? 3 : 5);
 
@@ -4961,6 +4963,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 const qs = new URLSearchParams({
                     symbol: sym,
                     broker: broker,
+                    created_ms: String(createdMs),
                     updated_ms: String(updatedMs),
                     side: sideLabel,
                     entry: String(ep),
@@ -4996,12 +4999,12 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 const canvas = document.getElementById('closedTradeChart');
                 if (canvas && series.length > 0 && typeof Chart !== 'undefined') {
                     const labels = series.map(pt => pt.label);
-                    const prices = series.map(pt => Number(pt.close));
-                    const entryLine = series.map(() => Number(tr.entry_price || ep));
-                    const exitLine = series.map(() => Number(tr.exit_price || xp));
+                    const pnlSeries = series.map(pt => Number(pt.pnl_pct || 0));
+                    const zeroLine = series.map(() => 0);
                     const isWin = pnlUsd >= 0;
                     const accent = isWin ? '#30D158' : '#FF453A';
-                    const fillAccent = isWin ? 'rgba(48, 209, 88, 0.14)' : 'rgba(255, 69, 58, 0.14)';
+                    const pointRadii = series.map((_, i) => (i === 0 || i === series.length - 1) ? 5 : 0);
+                    const pointColors = series.map((_, i) => (i === 0 ? '#0A84FF' : (i === series.length - 1 ? accent : 'transparent')));
 
                     closedTradeChartInstance = new Chart(canvas.getContext('2d'), {
                         type: 'line',
@@ -5009,31 +5012,38 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                             labels: labels,
                             datasets: [
                                 {
-                                    label: 'Prezzo',
-                                    data: prices,
+                                    label: 'Andamento %',
+                                    data: pnlSeries,
                                     borderColor: accent,
-                                    backgroundColor: fillAccent,
-                                    borderWidth: 2,
-                                    pointRadius: 0,
-                                    pointHitRadius: 10,
-                                    fill: true,
+                                    backgroundColor: (ctx) => {
+                                        const ch = ctx.chart;
+                                        const area = ch.chartArea;
+                                        if (!area) return 'rgba(48, 209, 88, 0.10)';
+                                        const yScale = ch.scales.y;
+                                        const zeroPx = yScale ? yScale.getPixelForValue(0) : (area.top + area.bottom) / 2;
+                                        const ratio = Math.max(0, Math.min(1, (zeroPx - area.top) / Math.max(1, area.bottom - area.top)));
+                                        const grad = ch.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+                                        grad.addColorStop(0, 'rgba(48, 209, 88, 0.28)');
+                                        grad.addColorStop(ratio, 'rgba(48, 209, 88, 0.04)');
+                                        grad.addColorStop(ratio, 'rgba(255, 69, 58, 0.04)');
+                                        grad.addColorStop(1, 'rgba(255, 69, 58, 0.26)');
+                                        return grad;
+                                    },
+                                    borderWidth: 2.2,
+                                    pointRadius: pointRadii,
+                                    pointBackgroundColor: pointColors,
+                                    pointBorderColor: '#ffffff',
+                                    pointBorderWidth: 1.5,
+                                    pointHitRadius: 12,
+                                    fill: { target: { value: 0 } },
                                     tension: 0.25,
                                 },
                                 {
-                                    label: 'Ingresso',
-                                    data: entryLine,
-                                    borderColor: '#0A84FF',
-                                    borderWidth: 1.5,
+                                    label: 'Pareggio (0%)',
+                                    data: zeroLine,
+                                    borderColor: 'rgba(10, 132, 255, 0.75)',
+                                    borderWidth: 1.3,
                                     borderDash: [5, 4],
-                                    pointRadius: 0,
-                                    fill: false,
-                                },
-                                {
-                                    label: 'Uscita',
-                                    data: exitLine,
-                                    borderColor: '#FF9F0A',
-                                    borderWidth: 1.5,
-                                    borderDash: [2, 3],
                                     pointRadius: 0,
                                     fill: false,
                                 },
@@ -5051,20 +5061,33 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                                 tooltip: {
                                     events: ['mousemove', 'mouseout', 'click'],
                                     callbacks: {
+                                        title: function(items) {
+                                            if (!items || !items.length) return '';
+                                            const i = items[0].dataIndex;
+                                            const tag = i === 0 ? ' (INGRESSO)' : (i === series.length - 1 ? ' (CHIUSURA)' : '');
+                                            return `${items[0].label}${tag}`;
+                                        },
                                         label: function(ctx) {
                                             const pt = series[ctx.dataIndex];
                                             if (ctx.datasetIndex === 0 && pt) {
                                                 const p = Number(pt.pnl_pct || 0);
-                                                return `Prezzo: $${Number(ctx.parsed.y).toFixed(dec)} (${p >= 0 ? '+' : ''}${p.toFixed(2)}%)`;
+                                                return `Risultato: ${p >= 0 ? '+' : ''}${p.toFixed(2)}% (Prezzo $${Number(pt.close).toFixed(dec)})`;
                                             }
-                                            return `${ctx.dataset.label}: $${Number(ctx.parsed.y).toFixed(dec)}`;
+                                            return 'Linea di pareggio: 0.00%';
                                         }
                                     }
                                 }
                             },
                             scales: {
                                 x: { ticks: { color: '#64748b', maxTicksLimit: 6, font: { size: 9 } }, grid: { display: false } },
-                                y: { ticks: { color: '#64748b', font: { size: 9 } }, grid: { color: 'rgba(148,163,184,0.1)' } },
+                                y: {
+                                    ticks: {
+                                        color: '#64748b',
+                                        font: { size: 9 },
+                                        callback: (v) => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`,
+                                    },
+                                    grid: { color: 'rgba(148,163,184,0.1)' },
+                                },
                             },
                         },
                     });
@@ -5968,6 +5991,7 @@ async def handle_trade_history_detail_api(request):
     from datetime import timezone as _tz
     symbol = str(request.query.get("symbol", "")).strip().upper()
     broker = str(request.query.get("broker", "BYBIT")).strip().upper()
+    created_ms = int(float(request.query.get("created_ms", 0) or 0))
     updated_ms = int(float(request.query.get("updated_ms", 0) or 0))
     side_q = str(request.query.get("side", "LONG")).strip().upper()
     entry_q = float(request.query.get("entry", 0) or 0)
@@ -6013,123 +6037,195 @@ async def handle_trade_history_detail_api(request):
 
     now_ms = int(datetime.now(_tz.utc).timestamp() * 1000)
     closed_ms = updated_ms if updated_ms > 0 else now_ms
-    opened_ms = closed_ms - 2 * 3600 * 1000
+    if created_ms > 0 and created_ms < closed_ms:
+        opened_ms = created_ms
+    else:
+        opened_ms = closed_ms - 2 * 3600 * 1000
 
     if matched:
         try:
             if matched.get("opened_at"):
-                opened_ms = int(datetime.fromisoformat(str(matched["opened_at"]).replace("Z", "+00:00")).timestamp() * 1000)
+                o_ms = int(datetime.fromisoformat(str(matched["opened_at"]).replace("Z", "+00:00")).timestamp() * 1000)
+                if o_ms > 0 and o_ms < closed_ms:
+                    opened_ms = o_ms
             if matched.get("closed_at"):
-                closed_ms = int(datetime.fromisoformat(str(matched["closed_at"]).replace("Z", "+00:00")).timestamp() * 1000)
+                c_ms = int(datetime.fromisoformat(str(matched["closed_at"]).replace("Z", "+00:00")).timestamp() * 1000)
+                if c_ms > 0:
+                    closed_ms = c_ms
         except Exception:
             pass
         entry_p = float(matched.get("entry_price") or entry_q or 0.0)
         exit_p = float(matched.get("exit_price") or exit_q or 0.0)
         side_norm = "LONG" if str(matched.get("side") or side_q).upper() in ("LONG", "BUY") else "SHORT"
+        engine_val = str(matched.get("engine") or "EXCHANGE")
         close_reason = str(matched.get("close_reason") or "")
-        exit_parts = [_decode_close_reason_it(close_reason)]
-        if matched.get("post_mortem_analysis"):
-            exit_parts.append(str(matched["post_mortem_analysis"]))
-        trade_info = {
-            "symbol": symbol,
-            "broker": broker,
-            "side": side_norm,
-            "entry_price": entry_p,
-            "exit_price": exit_p,
-            "engine": matched.get("engine") or "N/D",
-            "mfe_pct": matched.get("mfe_pct"),
-            "mae_pct": matched.get("mae_pct"),
-            "capture_eff": matched.get("capture_eff"),
-            "entry_rationale": _build_entry_rationale_it(matched),
-            "exit_rationale": " ".join(exit_parts),
-            "learned_lesson": matched.get("learned_lesson") or "",
-        }
+        mfe_val = matched.get("mfe_pct")
+        mae_val = matched.get("mae_pct")
+        cap_val = matched.get("capture_eff")
+        entry_why = _build_entry_rationale_it(matched)
+        post_mortem = str(matched.get("post_mortem_analysis") or "")
+        lesson = str(matched.get("learned_lesson") or "")
     else:
         entry_p = entry_q
         exit_p = exit_q
         side_norm = "LONG" if side_q in ("LONG", "BUY") else "SHORT"
-        trade_info = {
-            "symbol": symbol,
-            "broker": broker,
-            "side": side_norm,
-            "entry_price": entry_p,
-            "exit_price": exit_p,
-            "engine": "EXCHANGE",
-            "mfe_pct": None,
-            "mae_pct": None,
-            "capture_eff": None,
-            "entry_rationale": "Trade storico recuperato dall'exchange (nessun record dettagliato nel Trade Journal locale).",
-            "exit_rationale": f"Chiusura eseguita a ${exit_p:.4f} (PnL ${pnl_q:+.2f}, Fee ${fee_q:.2f}, Investito ${invested_q:.0f}).",
-            "learned_lesson": "",
-        }
+        engine_val = "EXCHANGE"
+        close_reason = ""
+        mfe_val = None
+        mae_val = None
+        cap_val = None
+        dir_it = "rialzista (LONG)" if side_norm == "LONG" else "ribassista (SHORT)"
+        open_hhmm = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%H:%M")
+        entry_why = (
+            f"Alle {open_hhmm} il bot ha aperto una posizione {dir_it} su {symbol} "
+            f"investendo ${invested_q:,.0f} al prezzo di ${entry_p:.4f}."
+        )
+        post_mortem = ""
+        lesson = ""
 
     dur_sec = max(60, int((closed_ms - opened_ms) / 1000))
     hours = dur_sec // 3600
     mins = (dur_sec % 3600) // 60
-    trade_info["duration_label"] = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
+    dur_label = f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
     open_dt_str = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%d/%m %H:%M")
     close_dt_str = datetime.fromtimestamp(closed_ms / 1000.0).strftime("%d/%m %H:%M")
-    trade_info["time_range_label"] = f"{open_dt_str} -> {close_dt_str}"
 
     if dur_sec <= 2 * 3600:
-        bybit_iv, yf_iv, iv_label = "1", "1m", "Barre 1m (periodo aperto)"
+        bybit_iv, yf_iv, iv_label = "1", "1m", "Ogni 1 minuto"
     elif dur_sec <= 10 * 3600:
-        bybit_iv, yf_iv, iv_label = "5", "5m", "Barre 5m (periodo aperto)"
+        bybit_iv, yf_iv, iv_label = "5", "5m", "Ogni 5 minuti"
     elif dur_sec <= 36 * 3600:
-        bybit_iv, yf_iv, iv_label = "15", "15m", "Barre 15m (periodo aperto)"
+        bybit_iv, yf_iv, iv_label = "15", "15m", "Ogni 15 minuti"
     else:
-        bybit_iv, yf_iv, iv_label = "60", "1h", "Barre 1h (periodo aperto)"
+        bybit_iv, yf_iv, iv_label = "60", "1h", "Ogni 1 ora"
 
-    pad_ms = max(10 * 60 * 1000, int((closed_ms - opened_ms) * 0.10))
-    start_ms = opened_ms - pad_ms
-    end_ms = closed_ms + pad_ms
-    series = []
+    def _calc_pct(price_val: float) -> float:
+        if entry_p <= 0 or price_val <= 0:
+            return 0.0
+        return ((price_val - entry_p) / entry_p * 100.0) if side_norm == "LONG" else ((entry_p - price_val) / entry_p * 100.0)
 
     def _fetch_series_sync():
         pts = []
+        hi_pcts = []
+        lo_pcts = []
         if broker == "BYBIT":
             try:
                 from pybit.unified_trading import HTTP as PybitHTTP
                 sess = PybitHTTP(testnet=False)
-                res = sess.get_kline(category="linear", symbol=symbol, interval=bybit_iv, start=start_ms, end=end_ms, limit=200)
+                res = sess.get_kline(category="linear", symbol=symbol, interval=bybit_iv, start=opened_ms, end=closed_ms, limit=200)
                 lst = res.get("result", {}).get("list", []) or []
                 for row in sorted(lst, key=lambda x: int(x[0])):
                     ts_i = int(row[0])
+                    hi_p = float(row[2])
+                    lo_p = float(row[3])
                     cl_p = float(row[4])
-                    p_pct = ((cl_p - entry_p) / entry_p * 100.0) if (entry_p > 0 and side_norm == "LONG") else ((entry_p - cl_p) / entry_p * 100.0 if entry_p > 0 else 0.0)
+                    hi_pcts.append(_calc_pct(hi_p))
+                    lo_pcts.append(_calc_pct(lo_p))
                     pts.append({
                         "t": ts_i,
                         "label": datetime.fromtimestamp(ts_i / 1000.0).strftime("%H:%M"),
                         "close": cl_p,
-                        "pnl_pct": round(p_pct, 3),
+                        "pnl_pct": round(_calc_pct(cl_p), 3),
                     })
             except Exception:
                 pass
         else:
             try:
                 import yfinance as yf
-                s_dt = datetime.fromtimestamp(start_ms / 1000.0, tz=_tz.utc)
-                e_dt = datetime.fromtimestamp(end_ms / 1000.0, tz=_tz.utc)
+                s_dt = datetime.fromtimestamp(opened_ms / 1000.0, tz=_tz.utc)
+                e_dt = datetime.fromtimestamp(closed_ms / 1000.0, tz=_tz.utc)
                 df = yf.download(symbol, start=s_dt, end=e_dt, interval=yf_iv, progress=False)
                 if df is not None and not df.empty:
                     for idx_ts, row in df.iterrows():
                         ts_i = int(idx_ts.timestamp() * 1000)
                         cl_v = row["Close"]
+                        hi_v = row["High"]
+                        lo_v = row["Low"]
                         if hasattr(cl_v, "iloc"):
                             cl_v = cl_v.iloc[0]
+                            hi_v = hi_v.iloc[0]
+                            lo_v = lo_v.iloc[0]
+                        hi_pcts.append(_calc_pct(float(hi_v)))
+                        lo_pcts.append(_calc_pct(float(lo_v)))
                         cl_p = float(cl_v)
-                        p_pct = ((cl_p - entry_p) / entry_p * 100.0) if (entry_p > 0 and side_norm == "LONG") else ((entry_p - cl_p) / entry_p * 100.0 if entry_p > 0 else 0.0)
                         pts.append({
                             "t": ts_i,
                             "label": datetime.fromtimestamp(ts_i / 1000.0).strftime("%H:%M"),
                             "close": cl_p,
-                            "pnl_pct": round(p_pct, 3),
+                            "pnl_pct": round(_calc_pct(cl_p), 3),
                         })
             except Exception:
                 pass
-        return pts
+        return pts, hi_pcts, lo_pcts
 
-    series = await asyncio.to_thread(_fetch_series_sync)
+    series, hi_pcts, lo_pcts = await asyncio.to_thread(_fetch_series_sync)
+
+    # Ancora il punto iniziale (0.00% all'ingresso) e finale (uscita reale)
+    final_pct = ((pnl_q / invested_q) * 100.0) if invested_q > 0 else _calc_pct(exit_p)
+    if entry_p > 0:
+        open_lbl = datetime.fromtimestamp(opened_ms / 1000.0).strftime("%H:%M")
+        close_lbl = datetime.fromtimestamp(closed_ms / 1000.0).strftime("%H:%M")
+        if not series or abs(series[0]["t"] - opened_ms) > 60000:
+            series.insert(0, {"t": opened_ms, "label": open_lbl, "close": entry_p, "pnl_pct": 0.0})
+        else:
+            series[0]["pnl_pct"] = 0.0
+            series[0]["close"] = entry_p
+        if not series or abs(series[-1]["t"] - closed_ms) > 60000:
+            series.append({"t": closed_ms, "label": close_lbl, "close": exit_p, "pnl_pct": round(final_pct, 3)})
+        else:
+            series[-1]["pnl_pct"] = round(final_pct, 3)
+            series[-1]["close"] = exit_p
+
+    # Calcola MFE / MAE / Capture Eff. dalle candele se non gia nel Journal
+    if mfe_val is None and hi_pcts:
+        mfe_val = max(0.0, max(hi_pcts), final_pct)
+    if mae_val is None and lo_pcts:
+        mae_val = min(0.0, min(lo_pcts), final_pct)
+    if cap_val is None and mfe_val is not None and float(mfe_val) > 0.05:
+        cap_val = max(0.0, min(100.0, (final_pct / float(mfe_val)) * 100.0))
+
+    # Spiegazione chiara in italiano su com'e andato e perche e stato chiuso
+    exit_parts = []
+    if close_reason:
+        exit_parts.append(_decode_close_reason_it(close_reason))
+    else:
+        if final_pct >= 0.45:
+            exit_parts.append("Chiusura in profitto: il trade ha centrato la zona di guadagno ed e stato chiuso sull'exchange.")
+        elif final_pct >= 0.0:
+            exit_parts.append("Chiusura leggermente sopra il pareggio: il bot/exchange ha protetto il capitale evitando che il trade tornasse in perdita.")
+        else:
+            exit_parts.append("Chiusura in stop di protezione: il prezzo e andato contro la direzione attesa e il trade e stato fermato per limitare i danni.")
+
+    if mfe_val is not None and mae_val is not None:
+        mfe_f = float(mfe_val)
+        mae_f = float(mae_val)
+        exit_parts.append(
+            f"Durante {dur_label} di apertura ha toccato un picco massimo di +{mfe_f:.2f}% e un punto peggiore di {mae_f:.2f}%."
+        )
+        if mfe_f >= 0.55 and final_pct < mfe_f * 0.45:
+            exit_parts.append(
+                f"Il guadagno finale ({final_pct:+.2f}%) e stato inferiore al picco (+{mfe_f:.2f}%) perche il prezzo ha ritracciato prima del target."
+            )
+    if post_mortem:
+        exit_parts.append(post_mortem)
+
+    trade_info = {
+        "symbol": symbol,
+        "broker": broker,
+        "side": side_norm,
+        "entry_price": entry_p,
+        "exit_price": exit_p,
+        "engine": engine_val,
+        "mfe_pct": round(float(mfe_val), 2) if mfe_val is not None else None,
+        "mae_pct": round(float(mae_val), 2) if mae_val is not None else None,
+        "capture_eff": round(float(cap_val), 0) if cap_val is not None else None,
+        "entry_rationale": entry_why,
+        "exit_rationale": " ".join(exit_parts),
+        "learned_lesson": lesson,
+        "duration_label": dur_label,
+        "time_range_label": f"{open_dt_str} -> {close_dt_str}",
+    }
+
     return web.json_response({"trade": trade_info, "series": series, "interval_label": iv_label})
 
 
