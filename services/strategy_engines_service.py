@@ -719,7 +719,7 @@ def engine_intraday_momentum(
     features["ema20_dist_atr"] = round(ema20_dist_atr, 3)
 
     # Anti-Chase guard: prevent entering late after an impulse is already overextended
-    if side == "LONG" and (rsi > 68.0 or ema20_dist_atr > 2.2):
+    if side == "LONG" and (rsi > 65.0 or ema20_dist_atr > 2.2):
         return _result(False, side, "OVEREXTENDED_CHASE", sl_pct, tp_pct, 0.0, features)
     if side == "SHORT" and (rsi < 32.0 or ema20_dist_atr > 2.2):
         return _result(False, side, "OVEREXTENDED_CHASE", sl_pct, tp_pct, 0.0, features)

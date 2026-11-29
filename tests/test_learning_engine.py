@@ -509,6 +509,101 @@ class TestLearningEngineWave1(unittest.TestCase):
         dash = get_learning_dashboard_summary(self.db_path)
         self.assertIn("INTRADAY_MOMENTUM", dash["engines_breakdown"])
 
+    def test_sync_and_deduplicate_prevent_historical_and_reconcile_duplicates(self):
+        journal = TradeJournalService(db_path=self.db_path)
+        ck = normalize_context_key("BYBIT", "LONG", "NEUTRAL", 1.1, 16, "INTRADAY_MOMENTUM")
+        tid_open = journal.record_entry(
+            broker="BYBIT",
+            symbol="AVAXUSDT",
+            side="LONG",
+            entry_price=6.472,
+            notional_usd=1000.0,
+            context={"macro_bias": "NEUTRAL", "engine": "INTRADAY_MOMENTUM", "rsi": 58.0},
+            context_key=ck,
+        )
+        opened_dt = datetime.now(ROME_TZ) - timedelta(minutes=45)
+        closed_dt = datetime.now(ROME_TZ) - timedelta(minutes=10)
+        closed_ms = int(closed_dt.timestamp() * 1000)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE trade_journal SET opened_at = ? WHERE trade_id = ?",
+                (opened_dt.isoformat(), tid_open),
+            )
+            conn.commit()
+
+        # 1) sync_historical_trades_from_broker NON deve inserire un duplicato finche' il trade e' OPEN
+        broker_close = {
+            "symbol": "AVAXUSDT",
+            "side": "Sell",
+            "avgEntryPrice": 6.473,
+            "avgExitPrice": 6.53,
+            "closedPnl": -162.26,
+            "openFee": 0.4,
+            "closeFee": 0.4,
+            "updatedTime": closed_ms,
+        }
+        journal.sync_historical_trades_from_broker([broker_close], broker="BYBIT")
+        with sqlite3.connect(self.db_path) as conn:
+            cnt_before = conn.execute("SELECT COUNT(*) FROM trade_journal WHERE symbol='AVAXUSDT'").fetchone()[0]
+            self.assertEqual(cnt_before, 1)
+
+        # 2) Riconciliazione su una seconda copia OPEN orfana sullo stesso close non deve creare secondo CLOSED
+        tid_open_extra = journal.record_entry(
+            broker="BYBIT",
+            symbol="AVAXUSDT",
+            side="LONG",
+            entry_price=6.472,
+            notional_usd=1000.0,
+            context={"macro_bias": "NEUTRAL", "engine": "INTRADAY_MOMENTUM", "rsi": 58.0},
+            context_key=ck,
+        )
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "UPDATE trade_journal SET opened_at = ? WHERE trade_id = ?",
+                ((opened_dt + timedelta(minutes=1)).isoformat(), tid_open_extra),
+            )
+            conn.commit()
+
+        rec1 = journal.reconcile_closed_trades_with_open_journal("BYBIT", [broker_close])
+        self.assertEqual(len(rec1), 1)
+        rec2 = journal.reconcile_closed_trades_with_open_journal("BYBIT", [broker_close])
+        self.assertEqual(rec2, [])
+
+        # 3) sync_historical_trades_from_broker dopo chiusura con entry_price leggermente arrotondato (6.472 vs 6.473) non duplica
+        journal.sync_historical_trades_from_broker([broker_close], broker="BYBIT")
+        with sqlite3.connect(self.db_path) as conn:
+            closed_cnt = conn.execute(
+                "SELECT COUNT(*) FROM trade_journal WHERE symbol='AVAXUSDT' AND status='CLOSED'"
+            ).fetchone()[0]
+            self.assertEqual(closed_cnt, 1)
+
+        # 4) deduplicate_legacy_untracked elimina duplicati historical_import e doppie riconciliazioni dello stesso secondo,
+        #    preservando la riga live arricchita e recuperando fee/close_reason piu' specifici
+        closed_iso = closed_dt.astimezone(ROME_TZ).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO trade_journal (
+                    trade_id, broker, symbol, side, status, entry_price, exit_price,
+                    notional_usd, opened_at, closed_at, pnl_usd, pnl_pct, close_reason, fees_usd, entry_context
+                ) VALUES
+                ('BYBIT_XRPUSDT_live_1', 'BYBIT', 'XRPUSDT', 'LONG', 'CLOSED', 0.9144, 0.903, 2000.0, ?, ?, 181.72, 1.2, 'EXCHANGE_EXIT', 0.0, '{"macro_bias":"NEUTRAL","rsi":52}'),
+                ('BYBIT_XRPUSDT_hist_1', 'BYBIT', 'XRPUSDT', 'LONG', 'CLOSED', 0.9144, 0.903, 2000.0, ?, ?, 181.72, 1.2, 'RATCHET_LOCK', 2.4, '{"historical_import":true}'),
+                ('BYBIT_XRPUSDT_dup_2',  'BYBIT', 'XRPUSDT', 'LONG', 'CLOSED', 0.9144, 0.903, 2000.0, ?, ?, 181.72, 1.2, 'EXCHANGE_EXIT', 0.0, '{"macro_bias":"NEUTRAL"}')
+                """,
+                (opened_dt.isoformat(), closed_iso, closed_iso, closed_iso, (opened_dt + timedelta(minutes=2)).isoformat(), closed_iso),
+            )
+            conn.commit()
+        removed = journal.deduplicate_legacy_untracked()
+        self.assertGreaterEqual(removed, 2)
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            xrp_rows = conn.execute("SELECT * FROM trade_journal WHERE symbol='XRPUSDT'").fetchall()
+            self.assertEqual(len(xrp_rows), 1)
+            self.assertEqual(xrp_rows[0]["trade_id"], "BYBIT_XRPUSDT_live_1")
+            self.assertAlmostEqual(xrp_rows[0]["fees_usd"], 2.4, places=2)
+            self.assertEqual(xrp_rows[0]["close_reason"], "RATCHET_LOCK")
+
 
 if __name__ == "__main__":
     unittest.main()

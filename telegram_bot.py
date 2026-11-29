@@ -53,7 +53,7 @@ from services.hurst_migliorino_cycles import HurstMigliorinoCycleService
 from services.cycle_radar import CycleRadarService
 from services.advanced_predictive_system import AdvancedPredictiveSystem
 from services.alpaca_execution_service import AlpacaExecutionService
-from services.bybit_execution_service import BybitExecutionService, make_order_link_id, classify_btc_bias, hysteresis_bias
+from services.bybit_execution_service import BybitExecutionService, make_order_link_id, classify_btc_bias, hysteresis_bias, is_btc_4h_structurally_bearish
 from services.risk_budget_manager import RiskBudgetManager
 from services import risk_limits
 from services.dashboard_web_service import create_web_app
@@ -3074,7 +3074,7 @@ async def auto_flatten_overnight_job(application, now: Any = None, clock: Option
     except Exception as e:
         print(f"[!] Errore auto_flatten_overnight_job: {e}")
 
-def _get_btc_macro_bias():
+def _get_btc_macro_bias(return_4h_bearish: bool = False):
     """
     Determina il bias direzionale macro (BULLISH, BEARISH o NEUTRAL) combinando:
     1. Trend Strutturale 4 Ore (EMA 20 e 50 di BTCUSDT)
@@ -3086,26 +3086,31 @@ def _get_btc_macro_bias():
     chiusure Macro-Shield causate dal flip di una singola candela.
 
     Se c'è discordanza tra 4H e 1H (es. 4H ancora sotto EMA50 ma 1H in solido recupero con rottura FLD),
-    il mercato entra in stato NEUTRAL (Transizione). In stato NEUTRAL il bot sblocca l'operatività
-    selettiva verificando la singola ciclica dell'asset.
+    il mercato entra in stato NEUTRAL (Transizione). Quando pero' la struttura 4H resta ribassista
+    (`Close < EMA50` ed `EMA20 < EMA50`), `return_4h_bearish=True` espone `btc_4h_bearish=True` cosi'
+    il worker crypto blocca nuovi ingressi LONG contro-trend mantenendo operativi gli SHORT selettivi.
     """
+    def _ret(bias: str, bearish_4h: bool = False):
+        return (bias, bearish_4h) if return_4h_bearish else bias
+
     try:
         # Candele 4 Ore (Strutturale) con open-time, solo barre chiuse
         res_4h = bybit_service.session.get_kline(category="linear", symbol="BTCUSDT", interval="240", limit=200)
         c_4h = res_4h.get("result", {}).get("list", [])
         if not c_4h or len(c_4h) < 30:
-            return "NEUTRAL"
+            return _ret("NEUTRAL", False)
         # Scarta la candela in formazione (Bybit restituisce per prima la piu' recente, ancora aperta)
         c_4h = list(reversed(c_4h[1:]))
         t_4h = [int(c[0]) for c in c_4h]
         closes_4h = [float(c[4]) for c in c_4h]
+        bearish_4h = is_btc_4h_structurally_bearish(closes_4h)
 
         # Candele 1 Ora (Tattico Intraday)
         res_1h = bybit_service.session.get_kline(category="linear", symbol="BTCUSDT", interval="60", limit=200)
         c_1h = res_1h.get("result", {}).get("list", [])
         c_1h = list(reversed(c_1h[1:])) if c_1h else c_1h
         if not c_1h or len(c_1h) < 3:
-            return "NEUTRAL"
+            return _ret("NEUTRAL", bearish_4h)
         t_1h = [int(c[0]) for c in c_1h]
         closes_1h = [float(c[4]) for c in c_1h]
 
@@ -3114,13 +3119,13 @@ def _get_btc_macro_bias():
         prev_close_ms = t_1h[-1]
         n4 = len([t for t in t_4h if t + 4 * 3600 * 1000 <= prev_close_ms])
         if n4 < 30:
-            return "NEUTRAL"
+            return _ret("NEUTRAL", bearish_4h)
         previous = classify_btc_bias(closes_4h[:n4], closes_1h[:-1])
-        return hysteresis_bias(current, previous)
+        return _ret(hysteresis_bias(current, previous), bearish_4h)
 
     except Exception as e_bias:
         print(f"[!] Errore calcolo bias BTC macro: {e_bias}")
-        return "NEUTRAL"
+        return _ret("NEUTRAL", False)
 
 # Stato storico tracciato in memoria per notifiche push tempestive (Zero Spam)
 _LAST_NOTIFIED_MACRO_BIAS: Optional[str] = None
@@ -4450,6 +4455,7 @@ def _collect_bybit_signals(
     c_funding: float,
     spread_bps: float,
     rome_hour: int,
+    allow_long: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Scarica candele chiuse 15m/1h/4h e seleziona il miglior segnale tra i 3 motori quantitativi."""
     df_15m = _fetch_bybit_closed_ohlcv(b_sym, b_yf, "15", 15, limit=180)
@@ -4527,6 +4533,28 @@ def _collect_bybit_signals(
                 float(sig_mom.get("sl_pct") or 1.2), float(sig_mom.get("tp_pct") or 3.6), sig_mom.get("features"),
             )
 
+    if not allow_long and candidates:
+        filtered_candidates: List[Dict[str, Any]] = []
+        for cand in candidates:
+            if str(cand.get("side") or "").upper() == "LONG":
+                _log_shadow_rejection(
+                    "BYBIT",
+                    b_sym,
+                    "LONG",
+                    str(cand.get("engine") or ENGINE_INTRADAY_MOMENTUM).upper(),
+                    macro_bias,
+                    atr_pct,
+                    rome_hour,
+                    "BTC_4H_BEAR_NO_LONG",
+                    last_c,
+                    float(cand.get("sl_pct") or 1.2),
+                    float(cand.get("tp_pct") or 3.6),
+                    cand.get("features"),
+                )
+            else:
+                filtered_candidates.append(cand)
+        candidates = filtered_candidates
+
     best_sig = select_best_signal(candidates)
     if not best_sig:
         return None
@@ -4551,12 +4579,14 @@ def _evaluate_and_trade_bybit_candidate(
     bybit_positions: List[Dict[str, Any]],
     adaptive_params: Optional[Dict[str, Any]],
     notification_events: List[str],
+    allow_long: bool = True,
 ) -> float:
     """Valuta un candidato Bybit con 3 motori, Sentinel, MetaGate, Allocator Bayesiano, Race Guard e RiskGate."""
     rome_hour = datetime.now(ZoneInfo("Europe/Rome")).hour
     pack = _collect_bybit_signals(
         b_sym=b_sym, b_yf=b_yf, macro_bias=macro_bias,
         c_funding=c_funding, spread_bps=spread_bps, rome_hour=rome_hour,
+        allow_long=allow_long,
     )
     if not pack:
         return 0.0
@@ -4707,9 +4737,13 @@ def _sync_crypto_risk_and_screening():
         except Exception as e_rec_b:
             print(f"[!] Warning riconciliazione Bybit: {e_rec_b}")
 
-        # 1. Leggi trend macro da BTC (Timeframe 4 Ore)
-        macro_bias = _get_btc_macro_bias()
-        print(f"🌊 [Macro Bias BTC 4H] Direzione di mercato: {macro_bias}")
+        # 1. Leggi trend macro da BTC (Timeframe 4 Ore + 1 Ora)
+        macro_bias, btc_4h_bearish = _get_btc_macro_bias(return_4h_bearish=True)
+        allow_bybit_long = not btc_4h_bearish
+        print(
+            f"🌊 [Macro Bias BTC 4H] Direzione di mercato: {macro_bias} | "
+            f"4H Struct: {'BEAR (LONG bloccati)' if btc_4h_bearish else 'OK'}"
+        )
 
         # Inizializza al primo ciclo senza spammare la notifica di avvio
         if _LAST_NOTIFIED_MACRO_BIAS is None:
@@ -4836,7 +4870,7 @@ def _sync_crypto_risk_and_screening():
 
             def _rank_candidate(cand):
                 c_alpha = ticker_data_map.get(cand[0], {}).get("change_24h_pct", 0.0) - btc_24h_change
-                return -c_alpha if macro_bias in ["BULLISH", "NEUTRAL"] else c_alpha
+                return c_alpha if (macro_bias == "BEARISH" or not allow_bybit_long) else -c_alpha
 
             for b_sym, b_yf, b_name in sorted(bybit_candidates, key=_rank_candidate):
                 if b_sym in active_bybit_syms or len(active_bybit_syms) >= max_conc:
@@ -4852,6 +4886,7 @@ def _sync_crypto_risk_and_screening():
                         bybit_equity=bybit_equity, base_notional=base_notional,
                         available_budget=available_risk_budget_bybit, bybit_positions=bybit_positions,
                         adaptive_params=adaptive_params, notification_events=notification_events,
+                        allow_long=allow_bybit_long,
                     )
                     if spent > 0.0:
                         active_bybit_syms.add(b_sym)

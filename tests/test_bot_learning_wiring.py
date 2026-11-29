@@ -314,6 +314,60 @@ class TestBotLearningWiring(unittest.TestCase):
         self.assertEqual(len(notifications), 1)
         self.assertIn("TIME-STOP", notifications[0])
 
+    def test_collect_bybit_signals_blocks_long_when_allow_long_false(self):
+        import pandas as pd
+        idx_15 = pd.date_range("2026-11-29T10:00:00Z", periods=50, freq="15min")
+        df_15 = pd.DataFrame(
+            {
+                "Open": [100.0] * 50,
+                "High": [101.0] * 50,
+                "Low": [99.0] * 50,
+                "Close": [100.5] * 50,
+                "Volume": [1000.0] * 50,
+            },
+            index=idx_15,
+        )
+        long_sig = {
+            "triggered": True,
+            "side": "LONG",
+            "engine": "INTRADAY_MOMENTUM",
+            "score": 82.0,
+            "sl_pct": 1.2,
+            "tp_pct": 3.6,
+            "features": {"rsi": 55.0},
+        }
+        with patch.object(telegram_bot, "_fetch_bybit_closed_ohlcv", return_value=df_15), \
+             patch.object(telegram_bot, "regime_router", return_value={"allowed_engines": ["INTRADAY_MOMENTUM"], "prefer_limit": False}), \
+             patch.object(telegram_bot, "engine_intraday_momentum", return_value=long_sig), \
+             patch.object(telegram_bot, "_log_shadow_rejection") as mock_shadow:
+            res = telegram_bot._collect_bybit_signals(
+                b_sym="ETHUSDT",
+                b_yf="ETH-USD",
+                macro_bias="NEUTRAL",
+                c_funding=0.0,
+                spread_bps=2.0,
+                rome_hour=15,
+                allow_long=False,
+            )
+            self.assertIsNone(res)
+            mock_shadow.assert_called_once()
+            self.assertEqual(mock_shadow.call_args.args[7], "BTC_4H_BEAR_NO_LONG")
+
+            # SHORT nella stessa condizione resta consentito
+            short_sig = {**long_sig, "side": "SHORT"}
+            with patch.object(telegram_bot, "engine_intraday_momentum", return_value=short_sig):
+                res_short = telegram_bot._collect_bybit_signals(
+                    b_sym="ETHUSDT",
+                    b_yf="ETH-USD",
+                    macro_bias="NEUTRAL",
+                    c_funding=0.0,
+                    spread_bps=2.0,
+                    rome_hour=15,
+                    allow_long=False,
+                )
+            self.assertIsNotNone(res_short)
+            self.assertEqual(res_short["signal"]["side"], "SHORT")
+
 
 if __name__ == "__main__":
     unittest.main()
