@@ -13,7 +13,7 @@ except Exception:  # pybit assente: stub minimo, i test usano una sessione finta
 
 from services.bybit_execution_service import (
     BybitExecutionService, make_order_link_id, is_duplicate_link_id_response,
-    classify_btc_bias, hysteresis_bias,
+    classify_btc_bias, hysteresis_bias, is_btc_4h_structurally_bearish,
 )
 
 
@@ -97,3 +97,14 @@ def test_classify_btc_bias():
     # un flip su una sola candela 1h: current != previous -> NEUTRAL
     h = down[:-1] + [down[-1] + 1000]
     assert hysteresis_bias(classify_btc_bias(down, h), classify_btc_bias(down, down[:-1] + [down[-1]])) == "NEUTRAL"
+
+
+def test_is_btc_4h_structurally_bearish():
+    up = [100 + i for i in range(80)]
+    down = list(reversed(up))
+    assert is_btc_4h_structurally_bearish(down) is True
+    assert is_btc_4h_structurally_bearish(up) is False
+    assert is_btc_4h_structurally_bearish(down[:10]) is False
+    # Prezzo sopra EMA50 anche se EMA20 < EMA50 -> non piu' strutturalmente bearish
+    reclaimed = down[:-1] + [max(down) + 50]
+    assert is_btc_4h_structurally_bearish(reclaimed) is False

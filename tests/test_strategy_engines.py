@@ -299,12 +299,16 @@ class TestLiquiditySweepEngine(unittest.TestCase):
 
 class TestIntradayMomentumEngine(unittest.TestCase):
     @staticmethod
-    def _make_breakout_long_df():
+    def _make_breakout_long_df(breakout_close: float = 114.60, high_rsi_consol: bool = False):
         # Realistic uptrend establishing high ADX & EMA20 > EMA50, healthy pullback/consolidation, then breakout
         base = np.linspace(95.0, 116.5, 52) + np.sin(np.arange(52) * 0.8) * 1.1
-        pullback = np.array([115.2, 113.8, 113.0, 112.9, 113.4, 113.9, 114.2, 114.1])
-        consol = np.array([114.3, 114.2, 114.4, 114.3])
-        breakout = np.array([115.1])
+        if high_rsi_consol:
+            pullback = np.array([115.2, 113.8, 113.0, 112.9, 113.4, 113.9, 114.2, 114.1])
+            consol = np.array([114.3, 114.2, 114.4, 114.3])
+        else:
+            pullback = np.array([115.2, 113.8, 113.0, 112.9, 113.4, 113.9, 114.0, 113.8])
+            consol = np.array([113.8, 113.7, 113.9, 113.8])
+        breakout = np.array([breakout_close])
         closes = np.concatenate([base, pullback, consol, breakout])
         vols = np.concatenate([np.full(len(closes) - 1, 1000.0), [2200.0]])
         return _make_ohlcv(closes, spread_half=0.35, volumes=vols, freq="15min")
@@ -606,6 +610,25 @@ class TestOrbBreakoutAndTimeMachine(unittest.TestCase):
             adx_min=10.0,
             interval_minutes=15,
         )
+        self.assertFalse(res["triggered"])
+        self.assertEqual(res["reject_reason"], "OVEREXTENDED_CHASE")
+        self.assertEqual(res["side"], "LONG")
+
+    def test_intraday_momentum_blocks_long_rsi_between_65_and_68(self):
+        df = TestIntradayMomentumEngine._make_breakout_long_df(breakout_close=115.1, high_rsi_consol=True)
+        res = engine_intraday_momentum(
+            df,
+            macro_bias="BULLISH",
+            cycle_data={"tempo_battleplan": "1° Tempo su 4", "vincolo_migliorino": "LIBERO", "hurst_fld_value": 117.0},
+            cvd_info={"ratio": 1.35, "bias": "BULLISH"},
+            obi_info={"imbalance": 0.15, "bias": "BALANCED"},
+            funding_rate=0.005,
+            vol_ratio=1.8,
+            is_overnight=False,
+        )
+        rsi_val = res["features"]["rsi"]
+        self.assertGreater(rsi_val, 65.0)
+        self.assertLessEqual(rsi_val, 68.0)
         self.assertFalse(res["triggered"])
         self.assertEqual(res["reject_reason"], "OVEREXTENDED_CHASE")
         self.assertEqual(res["side"], "LONG")

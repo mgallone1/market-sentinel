@@ -482,12 +482,24 @@ class TradeJournalService:
             print(f"[!] Errore record_exit nel journal: {e}")
             return None
 
+    @staticmethod
+    def _parse_context_dict(raw: Optional[str]) -> Dict[str, Any]:
+        """Deserializza in sicurezza `entry_context` senza sollevare eccezioni."""
+        if not raw:
+            return {}
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+
     def deduplicate_legacy_untracked(self) -> int:
         """
-        Rimuove in sicurezza i duplicati `*_untracked_*` (es. ALPACA_*_untracked_*)
-        che condividono identico `(broker, symbol, round(pnl_usd, 2), substr(closed_at, 1, 16))`,
-        preservando sempre la riga arricchita più vecchia (o la prima untracked se non esistono righe arricchite)
-        e senza mai eliminare trade separati legittimi.
+        Rimuove in sicurezza i duplicati chiusi in `trade_journal` (`*_untracked_*`, `historical_import`
+        duplicati di trade live, o doppie riconciliazioni dello stesso exit exchange nello stesso secondo),
+        raggruppati per `(broker, symbol, round(pnl_usd, 2), substr(closed_at, 1, 16))`.
+        Preserva sempre la riga più informativa (live arricchita con apertura più vecchia) e trasferisce
+        eventuali `fees_usd` o `close_reason` più specifici prima di eliminare le copie ridondanti.
         """
         deleted = 0
         try:
@@ -495,7 +507,8 @@ class TradeJournalService:
                 conn.row_factory = sqlite3.Row
                 rows = conn.execute(
                     """
-                    SELECT id, trade_id, broker, symbol, pnl_usd, closed_at, entry_context
+                    SELECT id, trade_id, broker, symbol, opened_at, closed_at, pnl_usd,
+                           exit_price, fees_usd, close_reason, entry_context
                     FROM trade_journal
                     WHERE status = 'CLOSED' AND closed_at IS NOT NULL AND pnl_usd IS NOT NULL
                     ORDER BY id ASC
@@ -513,21 +526,58 @@ class TradeJournalService:
                     groups.setdefault(key, []).append(r)
 
                 ids_to_delete: List[int] = []
+                survivor_updates: List[Tuple[float, str, int]] = []
                 for grp in groups.values():
                     if len(grp) <= 1:
                         continue
-                    grp_sorted = sorted(
-                        grp,
-                        key=lambda r: (
-                            1 if "_untracked_" in str(r["trade_id"] or "") else 0,
-                            0 if (r["entry_context"] or "").strip() not in ("", "{}", "null") else 1,
-                            str(r["closed_at"] or ""),
-                            int(r["id"]),
-                        ),
-                    )
+
+                    def _rank(row: sqlite3.Row):
+                        tid = str(row["trade_id"] or "")
+                        ctx = self._parse_context_dict(row["entry_context"])
+                        has_ctx = str(row["entry_context"] or "").strip() not in ("", "{}", "null")
+                        return (
+                            1 if "_untracked_" in tid else 0,
+                            1 if ctx.get("historical_import") else 0,
+                            0 if has_ctx else 1,
+                            str(row["opened_at"] or row["closed_at"] or ""),
+                            int(row["id"]),
+                        )
+
+                    grp_sorted = sorted(grp, key=_rank)
+                    survivor = grp_sorted[0]
+                    surv_sec = str(survivor["closed_at"] or "")[:19]
+                    surv_fees = float(survivor["fees_usd"] or 0.0)
+                    surv_reason = str(survivor["close_reason"] or "")
+
                     for dup in grp_sorted[1:]:
-                        if "_untracked_" in str(dup["trade_id"] or ""):
-                            ids_to_delete.append(int(dup["id"]))
+                        dup_tid = str(dup["trade_id"] or "")
+                        dup_ctx = self._parse_context_dict(dup["entry_context"])
+                        dup_sec = str(dup["closed_at"] or "")[:19]
+                        is_safe_dup = (
+                            "_untracked_" in dup_tid
+                            or bool(dup_ctx.get("historical_import"))
+                            or (surv_sec and dup_sec == surv_sec)
+                        )
+                        if not is_safe_dup:
+                            continue
+
+                        dup_fees = float(dup["fees_usd"] or 0.0)
+                        if surv_fees <= 0.0 and dup_fees > 0.0:
+                            surv_fees = dup_fees
+                        dup_reason = str(dup["close_reason"] or "")
+                        if surv_reason in ("", "EXCHANGE_EXIT") and dup_reason not in ("", "EXCHANGE_EXIT"):
+                            surv_reason = dup_reason
+
+                        ids_to_delete.append(int(dup["id"]))
+
+                    if surv_fees != float(survivor["fees_usd"] or 0.0) or surv_reason != str(survivor["close_reason"] or ""):
+                        survivor_updates.append((surv_fees, surv_reason, int(survivor["id"])))
+
+                for new_fees, new_reason, surv_id in survivor_updates:
+                    conn.execute(
+                        "UPDATE trade_journal SET fees_usd = ?, close_reason = ? WHERE id = ?",
+                        (new_fees, new_reason, surv_id),
+                    )
 
                 if ids_to_delete:
                     placeholders = ",".join("?" for _ in ids_to_delete)
@@ -536,6 +586,7 @@ class TradeJournalService:
                         ids_to_delete,
                     )
                     deleted = cur.rowcount if cur.rowcount >= 0 else len(ids_to_delete)
+                if survivor_updates or ids_to_delete:
                     conn.commit()
         except Exception as e:
             print(f"[!] Errore deduplicate_legacy_untracked: {e}")
@@ -579,6 +630,7 @@ class TradeJournalService:
                     return []
 
                 used_open_ids = set()
+                seen_close_keys = set()
 
                 for _, c in sortable:
                     sym = str(c.get("symbol") or "").strip().upper()
@@ -586,6 +638,30 @@ class TradeJournalService:
                         continue
                     closed_dt = _parse_broker_ts(c)
                     if closed_dt is None:
+                        continue
+                    closed_at_iso = closed_dt.astimezone(ROME_TZ).isoformat()
+                    pnl_usd_chk = float(
+                        c.get("closedPnl")
+                        if c.get("closedPnl") is not None
+                        else (c.get("pnl") if c.get("pnl") is not None else 0.0)
+                    )
+                    close_key = (sym, closed_at_iso[:19], round(pnl_usd_chk, 2))
+                    if close_key in seen_close_keys:
+                        continue
+                    already_closed = cur.execute(
+                        """
+                        SELECT id FROM trade_journal
+                        WHERE broker = ? AND symbol = ? AND status = 'CLOSED'
+                          AND (
+                              closed_at = ?
+                              OR (substr(COALESCE(closed_at, ''), 1, 19) = ? AND ABS(COALESCE(pnl_usd, 0) - ?) < 0.05)
+                          )
+                        LIMIT 1
+                        """,
+                        (broker_u, sym, closed_at_iso, closed_at_iso[:19], pnl_usd_chk),
+                    ).fetchone()
+                    if already_closed:
+                        seen_close_keys.add(close_key)
                         continue
                     target_side = _normalize_position_side(broker_u, c.get("side"))
 
@@ -707,6 +783,7 @@ class TradeJournalService:
                         ),
                     )
                     if cur.rowcount == 1:
+                        seen_close_keys.add(close_key)
                         transitioned.append(
                             {
                                 "trade_id": trade_id,
@@ -1166,6 +1243,28 @@ class TradeJournalService:
                         "invested_usd": invested,
                         "fee_usd": fee_usd,
                     }
+
+                    dt_min = dt_str[:16]
+                    entry_tol = max(1e-6, abs(entry) * 0.002)
+                    exit_tol = max(1e-6, abs(exit_p) * 0.0002)
+                    existing = cur.execute(
+                        """
+                        SELECT id FROM trade_journal
+                        WHERE broker = ? AND symbol = ? AND (
+                            (status = 'CLOSED' AND (
+                                trade_id = ?
+                                OR closed_at = ?
+                                OR (substr(COALESCE(closed_at, ''), 1, 16) = ? AND ABS(COALESCE(pnl_usd, 0) - ?) < 0.05)
+                                OR (ABS(COALESCE(entry_price, 0) - ?) <= ? AND ABS(COALESCE(exit_price, 0) - ?) <= ? AND ABS(COALESCE(pnl_usd, 0) - ?) < 0.05)
+                            ))
+                            OR (status = 'OPEN' AND COALESCE(opened_at, '') <= ?)
+                        )
+                        LIMIT 1
+                        """,
+                        (broker.upper(), sym, trade_id, dt_str, dt_min, pnl, entry, entry_tol, exit_p, exit_tol, pnl, dt_str),
+                    ).fetchone()
+                    if existing:
+                        continue
 
                     cur.execute(
                         """
