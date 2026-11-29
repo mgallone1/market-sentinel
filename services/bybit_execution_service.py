@@ -1,4 +1,5 @@
 import os
+import time
 from typing import Dict, Any, List, Optional
 from pybit.unified_trading import HTTP
 
@@ -380,9 +381,33 @@ class BybitExecutionService:
             if is_duplicate_link_id_response(res):
                 return {"error": "duplicate_order_link_id", "duplicate": True}
             if res.get("retCode") == 0:
+                order_id = res.get("result", {}).get("orderId")
+                order_status = "Filled" if not is_limit else "New"
+                if is_limit and order_id:
+                    try:
+                        open_res = self.session.get_open_orders(
+                            category="linear", symbol=clean_sym, orderId=str(order_id)
+                        )
+                        open_list = (open_res.get("result", {}) or {}).get("list", []) if isinstance(open_res, dict) else []
+                        if open_list:
+                            order_status = str(open_list[0].get("orderStatus") or "New")
+                        else:
+                            hist_res = self.session.get_order_history(
+                                category="linear", symbol=clean_sym, orderId=str(order_id), limit=1
+                            )
+                            hist_list = (hist_res.get("result", {}) or {}).get("list", []) if isinstance(hist_res, dict) else []
+                            if hist_list:
+                                h_item = hist_list[0]
+                                order_status = str(h_item.get("orderStatus") or "New")
+                                if order_status in ("Cancelled", "Rejected", "Deactivated"):
+                                    rej = h_item.get("rejectReason") or h_item.get("cancelType") or order_status
+                                    return {"error": f"limit_cancelled:{rej}"}
+                    except Exception:
+                        pass
                 return {
                     "status": "success",
-                    "order_id": res.get("result", {}).get("orderId"),
+                    "order_id": order_id,
+                    "order_status": order_status,
                     "symbol": clean_sym,
                     "side": "LONG" if side_fmt == "Buy" else "SHORT",
                     "order_type": order_params["orderType"],
@@ -397,6 +422,31 @@ class BybitExecutionService:
             if is_duplicate_link_id_response({"retMsg": str(e), "retCode": getattr(e, "status_code", None)}):
                 return {"error": "duplicate_order_link_id", "duplicate": True}
             return {"error": str(e)}
+
+    def cancel_stale_limit_orders(self, max_age_hours: float = 2.0) -> int:
+        """Cancella ordini Limit pendenti (New) piu vecchi di max_age_hours per evitare ordini stantii."""
+        cancelled = 0
+        now_ms = int(time.time() * 1000)
+        cutoff_ms = now_ms - int(float(max_age_hours) * 3600 * 1000)
+        try:
+            res = self.session.get_open_orders(category="linear", settleCoin="USDT", limit=50)
+            orders = (res.get("result", {}) or {}).get("list", []) if isinstance(res, dict) else []
+            for o in orders:
+                if str(o.get("orderType", "")).lower() != "limit":
+                    continue
+                if str(o.get("orderStatus", "")) != "New":
+                    continue
+                created_ms = int(o.get("createdTime", 0) or 0)
+                if created_ms > 0 and created_ms < cutoff_ms:
+                    sym = o.get("symbol")
+                    oid = o.get("orderId")
+                    if sym and oid:
+                        c_res = self.session.cancel_order(category="linear", symbol=sym, orderId=oid)
+                        if isinstance(c_res, dict) and c_res.get("retCode") == 0:
+                            cancelled += 1
+        except Exception as e:
+            print(f"[!] Errore cancel_stale_limit_orders: {e}")
+        return cancelled
 
     def update_stop_loss(self, symbol: str, new_stop_loss: float) -> Dict[str, Any]:
         """Aggiorna lo Stop Loss di una posizione aperta (es. spostamento a Break-Even protettivo)."""

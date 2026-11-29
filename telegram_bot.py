@@ -4650,31 +4650,39 @@ def _evaluate_and_trade_bybit_candidate(
     if not isinstance(order_res, dict) or order_res.get("duplicate") or "error" in order_res:
         return 0.0
 
-    _risk_opened("BYBIT", bybit_equity)
+    is_pending_limit = is_limit and str(order_res.get("order_status") or "New") != "Filled"
+    if not is_pending_limit:
+        _risk_opened("BYBIT", bybit_equity)
     fill_p = float(order_res.get("price") or ref_p)
-    try:
-        trade_journal_svc.record_entry(
-            broker="BYBIT", symbol=b_sym, side=sig_side, entry_price=fill_p, notional_usd=eff_notional,
-            context={
-                "macro_bias": macro_bias, "cycle_tempo": cycle_data.get("tempo_battleplan", ""),
-                "hurst_fld": float(cycle_data.get("hurst_fld_value", 0.0) or 0.0),
-                "funding_rate": c_funding, "alpha_btc": c_alpha,
-                "cvd_ratio": cvd_info.get("ratio", 1.0), "rsi": best_sig.get("features", {}).get("rsi"),
-                "vol_ratio": round(vol_ratio, 2), "sl_pct": sl_pct, "tp_pct": tp_pct,
-                "atr_pct": round(atr_pct, 3), "engine": chosen_engine, "context_key": context_key,
-                "order_type": order_type, "alloc_mode": alloc_info.get("mode"), "alloc_scale": alloc_info.get("scale"),
-                "sentinel_sentiment": sentinel_data.get("sentiment"), "sentinel_reasons": sentinel_data.get("reasons", []),
-                **_tm_journal_fields(tm_res), "signal_score": best_sig.get("score"),
-            },
-            client_order_id=link_id, engine=chosen_engine, context_key=context_key,
-        )
-    except Exception as e_j:
-        print(f"[!] Warning trade journal entry: {e_j}")
+    if not is_pending_limit:
+        try:
+            trade_journal_svc.record_entry(
+                broker="BYBIT", symbol=b_sym, side=sig_side, entry_price=fill_p, notional_usd=eff_notional,
+                context={
+                    "macro_bias": macro_bias, "cycle_tempo": cycle_data.get("tempo_battleplan", ""),
+                    "hurst_fld": float(cycle_data.get("hurst_fld_value", 0.0) or 0.0),
+                    "funding_rate": c_funding, "alpha_btc": c_alpha,
+                    "cvd_ratio": cvd_info.get("ratio", 1.0), "rsi": best_sig.get("features", {}).get("rsi"),
+                    "vol_ratio": round(vol_ratio, 2), "sl_pct": sl_pct, "tp_pct": tp_pct,
+                    "atr_pct": round(atr_pct, 3), "engine": chosen_engine, "context_key": context_key,
+                    "order_type": order_type, "alloc_mode": alloc_info.get("mode"), "alloc_scale": alloc_info.get("scale"),
+                    "sentinel_sentiment": sentinel_data.get("sentiment"), "sentinel_reasons": sentinel_data.get("reasons", []),
+                    **_tm_journal_fields(tm_res), "signal_score": best_sig.get("score"),
+                },
+                client_order_id=link_id, engine=chosen_engine, context_key=context_key,
+            )
+        except Exception as e_j:
+            print(f"[!] Warning trade journal entry: {e_j}")
 
     boost_txt = f"\n• *Sentinella Macro/News:* `{sentinel_data.get('sentiment')}` ({', '.join(sentinel_data.get('reasons', ['Allineato']))})" if sentinel_data.get("reasons") else ""
     tm_txt = _tm_notification_text(tm_res, None)
+    order_header = (
+        f"⏳ *ORDINE LIMIT {sig_side} PIAZZATO ({chosen_engine})*"
+        if is_pending_limit
+        else f"{'🟢' if sig_side == 'LONG' else '🔻'} *NUOVO ORDINE {sig_side} APERTO ({chosen_engine})*"
+    )
     notification_events.append((
-        f"{'🟢' if sig_side == 'LONG' else '🔻'} *NUOVO ORDINE {sig_side} APERTO ({chosen_engine})*\n"
+        f"{order_header}\n"
         f"────────────────────────\n"
         f"• *Asset:* `{b_sym}` ({b_name}) | `{order_type}`\n"
         f"• *Notionale Dinamico (Cap 70%):* `${eff_notional:,.0f}` (Alloc `{alloc_info.get('mode', 'STANDARD')}` {float(alloc_info.get('scale', 1.0)):.2f}x)\n"
@@ -4730,6 +4738,10 @@ def _sync_crypto_risk_and_screening():
             _LAST_NOTIFIED_MACRO_BIAS = macro_bias
 
         # 2. Gestione posizioni aperte Bybit (Ratchet Stop Dinamico ATR-Adattivo & Exit Frontier)
+        try:
+            bybit_service.cancel_stale_limit_orders(max_age_hours=2.0)
+        except Exception:
+            pass
         bybit_positions = bybit_service.get_open_positions()
         current_symbols = {bp["symbol"] for bp in bybit_positions}
         for s in [s for s in _POSITION_RISK_STAGE if s not in current_symbols]:
