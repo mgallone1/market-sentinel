@@ -261,6 +261,30 @@ class TestBotLearningWiring(unittest.TestCase):
         mock_close = MagicMock(return_value={"ok": True})
 
         with patch.object(telegram_bot.trade_journal_svc, "record_exit"):
+            closed_default = telegram_bot._apply_dynamic_ratchet_and_exits(
+                broker="BYBIT",
+                symbol="XRPUSDT",
+                side_norm="SHORT",
+                entry_price=1.0,
+                current_price=0.999,
+                current_sl=1.015,
+                pnl_pct=0.10,
+                unrealized_usd=1.0,
+                notional_usd=1000.0,
+                atr_pct=1.0,
+                macro_bias="NEUTRAL",
+                stage_map=stage_map,
+                update_sl_fn=mock_update_sl,
+                close_fn=mock_close,
+                bar_minutes=15,
+                adaptive_params={},
+                notification_events=notifications,
+                peak_state_map=peak_state,
+                now_epoch=1000.0 + 6.1 * 3600.0,
+            )
+            self.assertFalse(closed_default)
+            mock_close.assert_not_called()
+
             closed = telegram_bot._apply_dynamic_ratchet_and_exits(
                 broker="BYBIT",
                 symbol="XRPUSDT",

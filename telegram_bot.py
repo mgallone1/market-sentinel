@@ -3542,7 +3542,8 @@ def _apply_dynamic_ratchet_and_exits(
         ))
         return True
 
-    use_time_stop = enable_time_stop if enable_time_stop is not None else (broker == "BYBIT")
+    # Time-Stop disattivato di default: evitiamo tagli forzati solo per limite temporale.
+    use_time_stop = bool(enable_time_stop)
     if (
         use_time_stop
         and age_hours >= float(time_stop_hours)
