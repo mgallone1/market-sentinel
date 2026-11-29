@@ -1109,6 +1109,22 @@ class TradeJournalService:
                         "fee_usd": fee_usd,
                     }
 
+                    existing = cur.execute(
+                        """
+                        SELECT id FROM trade_journal
+                        WHERE broker = ? AND symbol = ? AND status = 'CLOSED'
+                          AND (
+                              trade_id = ?
+                              OR closed_at = ?
+                              OR (ABS(COALESCE(entry_price, 0) - ?) < 1e-6 AND ABS(COALESCE(exit_price, 0) - ?) < 1e-6 AND ABS(COALESCE(pnl_usd, 0) - ?) < 0.05)
+                          )
+                        LIMIT 1
+                        """,
+                        (broker.upper(), sym, trade_id, dt_str, entry, exit_p, pnl),
+                    ).fetchone()
+                    if existing:
+                        continue
+
                     cur.execute(
                         """
                         INSERT OR IGNORE INTO trade_journal (
