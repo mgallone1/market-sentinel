@@ -6567,19 +6567,10 @@ async def handle_trade_history_detail_api(request):
                 return 0
 
             fill_ms = await asyncio.to_thread(_fetch_bybit_fill_ms)
+            # Solo visualizzazione: la GET non scrive nel journal. L'orario reale di esecuzione dei Limit viene
+            # registrato dal bot (PENDING -> OPEN in _reconcile_bybit_pending_entries).
             if fill_ms > 0 and fill_ms < closed_ms and abs(fill_ms - opened_ms) > 60_000:
                 opened_ms = fill_ms
-                if matched and matched.get("id"):
-                    try:
-                        fill_iso = datetime.fromtimestamp(fill_ms / 1000.0, tz=_tz_it).isoformat()
-                        with sqlite3.connect(_trade_journal_service.db_path) as _conn:
-                            _conn.execute(
-                                "UPDATE trade_journal SET opened_at = ? WHERE id = ?",
-                                (fill_iso, int(matched["id"])),
-                            )
-                            _conn.commit()
-                    except Exception:
-                        pass
         except Exception:
             pass
 

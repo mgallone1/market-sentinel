@@ -34,7 +34,8 @@ ENGINE_ORB_BREAKOUT = "ORB_BREAKOUT_15M"
 # Version tag of the live rule set, stored with every journal entry and shadow signal so that
 # outcomes can be grouped by rule version (ADX 21 trend routing, Anti-Chase 68/32/2.2 ATR,
 # ORB 15m, Time Machine rev. 2026-11-26, late-session gate 30/90 min).
-STRATEGY_RULESET_VERSION = "2026-11-26.1"
+# 2026-11-29.1: exits Early BE 0.55->0.20, Peak Trail 0.85/0.45 (0.25 above +2%), no 6h time-stop.
+STRATEGY_RULESET_VERSION = "2026-11-29.1"
 ALL_ENGINES = [
     ENGINE_TREND_PULLBACK,
     ENGINE_LIQUIDITY_SWEEP,

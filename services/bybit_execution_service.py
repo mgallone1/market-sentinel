@@ -88,6 +88,20 @@ def format_bybit_qty(raw_qty: float, clean_sym: str) -> str:
     return str(round(q, 2))
 
 
+BOT_ORDER_LINK_PREFIX = "ms"  # make_order_link_id -> "ms<SYM><L|S><minute>"
+
+
+def is_bot_entry_order(order: Dict[str, Any]) -> bool:
+    """True per un ordine Limit di ingresso del bot ancora aperto (non reduce-only, non condizionale)."""
+    if str(order.get("orderType", "")).lower() != "limit":
+        return False
+    if str(order.get("orderStatus", "")) not in ("New", "PartiallyFilled"):
+        return False
+    if bool(order.get("reduceOnly")) or str(order.get("stopOrderType") or "").strip() not in ("", "UNKNOWN"):
+        return False
+    return str(order.get("orderLinkId") or "").startswith(BOT_ORDER_LINK_PREFIX)
+
+
 class BybitExecutionService:
     """
     Servizio di Trading Ufficiale per Bybit (Unified Trading Account - Linear USDT Perpetuals).
@@ -423,27 +437,82 @@ class BybitExecutionService:
                 return {"error": "duplicate_order_link_id", "duplicate": True}
             return {"error": str(e)}
 
-    def cancel_stale_limit_orders(self, max_age_hours: float = 2.0) -> int:
-        """Cancella ordini Limit pendenti (New) piu vecchi di max_age_hours per evitare ordini stantii."""
+    def get_pending_entry_orders(self) -> List[Dict[str, Any]]:
+        """Ordini Limit di ingresso del bot ancora aperti (New / PartiallyFilled), tutte le pagine.
+
+        Solo ordini con orderLinkId del bot (prefisso BOT_ORDER_LINK_PREFIX), non reduce-only:
+        sono quelli che, se eseguiti, aprono una posizione e consumano rischio ed esposizione.
+        Solleva eccezione se la lettura fallisce (il chiamante decide il fail-safe).
+        """
+        out: List[Dict[str, Any]] = []
+        cursor = None
+        for _ in range(20):
+            params: Dict[str, Any] = {"category": "linear", "settleCoin": "USDT", "limit": 50}
+            if cursor:
+                params["cursor"] = cursor
+            res = self.session.get_open_orders(**params)
+            if not isinstance(res, dict) or res.get("retCode") not in (0, None):
+                raise RuntimeError(f"get_open_orders retCode={res.get('retCode') if isinstance(res, dict) else res}")
+            result = res.get("result", {}) or {}
+            for o in result.get("list", []) or []:
+                if not is_bot_entry_order(o):
+                    continue
+                price = float(o.get("price", 0.0) or 0.0)
+                qty = float(o.get("qty", 0.0) or 0.0)
+                out.append({
+                    "symbol": o.get("symbol"),
+                    "order_id": o.get("orderId"),
+                    "order_link_id": o.get("orderLinkId"),
+                    "side": str(o.get("side", "")),
+                    "order_status": str(o.get("orderStatus", "")),
+                    "price": price,
+                    "qty": qty,
+                    "notional_usd": price * qty,
+                    "stop_loss": float(o.get("stopLoss", 0.0) or 0.0),
+                    "created_ms": int(o.get("createdTime", 0) or 0),
+                })
+            cursor = result.get("nextPageCursor")
+            if not cursor:
+                break
+        return out
+
+    def get_order_by_link_id(self, symbol: str, order_link_id: str) -> Optional[Dict[str, Any]]:
+        """Stato di un ordine dal suo orderLinkId: prima tra gli aperti, poi nello storico. None se non trovato."""
+        clean_sym = symbol.upper().replace("/", "").replace("-", "")
+        for fn_name in ("get_open_orders", "get_order_history"):
+            fn = getattr(self.session, fn_name)
+            res = fn(category="linear", symbol=clean_sym, orderLinkId=str(order_link_id), limit=5)
+            if not isinstance(res, dict) or res.get("retCode") not in (0, None):
+                raise RuntimeError(f"{fn_name} retCode={res.get('retCode') if isinstance(res, dict) else res}")
+            lst = (res.get("result", {}) or {}).get("list", []) or []
+            if lst:
+                o = lst[0]
+                return {
+                    "order_status": str(o.get("orderStatus", "")),
+                    "avg_price": float(o.get("avgPrice", 0.0) or 0.0),
+                    "price": float(o.get("price", 0.0) or 0.0),
+                    "cum_exec_qty": float(o.get("cumExecQty", 0.0) or 0.0),
+                    "updated_ms": int(o.get("updatedTime", 0) or 0),
+                    "reject_reason": o.get("rejectReason") or o.get("cancelType") or "",
+                }
+        return None
+
+    def cancel_stale_limit_orders(self, max_age_hours: float = 2.0, now_ms: Optional[int] = None) -> int:
+        """Cancella SOLO gli ordini Limit di ingresso del bot ancora pendenti da piu di max_age_hours.
+
+        Ordini manuali, del laboratorio o reduce-only (TP/SL) non vengono toccati; legge tutte le pagine.
+        """
         cancelled = 0
-        now_ms = int(time.time() * 1000)
+        now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
         cutoff_ms = now_ms - int(float(max_age_hours) * 3600 * 1000)
         try:
-            res = self.session.get_open_orders(category="linear", settleCoin="USDT", limit=50)
-            orders = (res.get("result", {}) or {}).get("list", []) if isinstance(res, dict) else []
-            for o in orders:
-                if str(o.get("orderType", "")).lower() != "limit":
+            for o in self.get_pending_entry_orders():
+                if o["order_status"] != "New":
                     continue
-                if str(o.get("orderStatus", "")) != "New":
-                    continue
-                created_ms = int(o.get("createdTime", 0) or 0)
-                if created_ms > 0 and created_ms < cutoff_ms:
-                    sym = o.get("symbol")
-                    oid = o.get("orderId")
-                    if sym and oid:
-                        c_res = self.session.cancel_order(category="linear", symbol=sym, orderId=oid)
-                        if isinstance(c_res, dict) and c_res.get("retCode") == 0:
-                            cancelled += 1
+                if 0 < o["created_ms"] < cutoff_ms and o["symbol"] and o["order_id"]:
+                    c_res = self.session.cancel_order(category="linear", symbol=o["symbol"], orderId=o["order_id"])
+                    if isinstance(c_res, dict) and c_res.get("retCode") == 0:
+                        cancelled += 1
         except Exception as e:
             print(f"[!] Errore cancel_stale_limit_orders: {e}")
         return cancelled
