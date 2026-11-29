@@ -2123,6 +2123,8 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                         <br>&nbsp;&nbsp;2. <code>BE SAFE (&ge; +0.25%, 0.25x SL)</code> a <code>+1.15x SL</code>: rischio azzerato e fee round-trip coperte.
                         <br>&nbsp;&nbsp;3. <code>LOCK MID (+0.80x SL)</code> a <code>+1.80x SL</code>: garantisce profitto intermedio protetto.
                         <br>&nbsp;&nbsp;4. <code>LOCK MAX (+1.40x SL)</code> a <code>+2.40x SL</code>: blinda il rendimento in corsa verso il TP <code>3.0x SL</code> (R:R 1:3).
+                        <br>&nbsp;&nbsp;• <strong>Peak Trailing Progressivo:</strong> sopra <code>+0.85%</code> segue il picco con gap <code>0.45%</code>; oltre <code>+2.00%</code> stringe automaticamente il gap a <code>0.25%</code> per blindare i guadagni vicini al TP.
+                        <br>&nbsp;&nbsp;• <strong>Barra Posizioni:</strong> la <strong>tacca rossa</strong> indica lo <strong>Stop Loss reale attivo</strong> (si sposta verso destra man mano che il bot alza la protezione; sotto quella tacca la posizione chiude). Le <strong>tacche arancioni</strong> sono i traguardi di attivazione.
                     </div>
                     <div><strong>• Kill-Zones Istituzionali:</strong> Europa (08:00 - 12:00 CET) e USA (14:30 - 21:30 CET) a massima liquidità. Fascia notturna (00:00 - 07:00 CET) a iper-selettività (volume minimo 1.40x per bloccare fakeout).</div>
                     <div><strong>• CVD Flow Shield (Cumulative Volume Delta):</strong> Misura gli ordini a mercato aggressivi. Rifiuta categoricamente acquisti se i venditori scaricano a mercato e rifiuta short se i compratori assorbono liquidità.</div>
@@ -2168,7 +2170,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     <span class="badge mono" style="background: var(--blue); color: #fff; font-size: 9px; padding: 2px 6px; border-radius: 3px;">BYBIT UTA</span>
                 </div>
                 <div style="font-size: 11px; color: var(--text-muted); line-height: 1.45;">
-                    <strong>• Total Equity:</strong> Somma a prezzi di mercato correnti tutti gli asset del conto (1 BTC spot, 1 ETH spot, 50,000 USDC e USDT disponibili).<br>
+                    <strong>• Total Equity (Capitale Operativo):</strong> Somma solo il capitale effettivamente usato dal bot: saldo <strong>USDT + PnL aperto</strong> su Bybit (esclusi asset demo spot inutilizzati come BTC/ETH/USDC) più il valore in <strong>USD</strong> su Alpaca.<br>
                     <strong>• Margine Libero USDT:</strong> Liquidità cash non impegnata in posizioni aperte, pronta per nuovi ordini derivati.<br>
                     <strong>• Accreditamento Profitti:</strong> I guadagni delle posizioni chiuse incrementano direttamente il saldo USDT disponibile.<br>
                     <strong>• Storico Trade &amp; Grafico PnL Operativo:</strong> Il grafico principale in modalita <code>PnL Operativo</code> parte sempre da <code>0</code> all'inizio del periodo selezionato (verde se in crescita nel periodo, rosso se in calo) mantenendo la stessa unita (<code>%</code> o <code>$</code>) su tutte le linee. Il box <strong>PnL Chiuso (50)</strong> mostra la somma degli ultimi 50 trade chiusi dall'exchange (finestra mobile: quando un vecchio trade positivo esce dai 50, il totale puo scendere anche dopo chiusure verdi). La tabella Storico Trade riporta <strong>Investito ($)</strong>, <strong>PnL Netto</strong> e <strong>Resa %</strong>.
@@ -2934,8 +2936,9 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             const slTipAtrNote = atrPct > 0 ? ` (ATR ${atrPct.toFixed(2)}%)` : ' (range 0.90%-2.20%)';
             let guardHtml = `<span class="trade-guard" data-tip-pos="right" data-tip="${escapeHtml(`Stop Loss Dinamico ATR ${marketLabel}: 1.4x ATR${slTipAtrNote} con Target 3.0x SL.`)}">${escapeHtml(slBadgeLabel)}</span>`;
             if (pnlPct >= 0.85) {
-                const trailLock = Math.max(0.20, pnlPct - 0.45);
-                guardHtml = `<span class="trade-guard guard-lock" data-tip-pos="right" data-tip="${escapeHtml(`Peak Trailing attivo: stop inseguitore continuo con gap 0.45% dal picco massimo (lock attuale >= +${trailLock.toFixed(2)}%).`)}">PEAK TRAIL +${trailLock.toFixed(2)}%</span>`;
+                const effTrailGap = pnlPct >= 2.0 ? 0.25 : 0.45;
+                const trailLock = Math.max(0.20, pnlPct - effTrailGap);
+                guardHtml = `<span class="trade-guard guard-lock" data-tip-pos="right" data-tip="${escapeHtml(`Peak Trailing progressivo attivo: gap ${effTrailGap.toFixed(2)}% dal picco massimo (0.45% fino a +2.0%, poi 0.25% — lock attuale >= +${trailLock.toFixed(2)}%).`)}">PEAK TRAIL +${trailLock.toFixed(2)}%</span>`;
             } else if (pnlPct >= 0.55) {
                 guardHtml = `<span class="trade-guard guard-be" data-tip-pos="right" data-tip="${escapeHtml('Early Break-Even attivo (+0.20%): stop spostato oltre le fee al raggiungimento di +0.55%.')}">EARLY BE +0.20%</span>`;
             } else if (pnlPct >= maxTrig) {
@@ -2970,6 +2973,10 @@ DASHBOARD_HTML = """<!DOCTYPE html>
             const progressColor = pnlPct >= maxTrig ? 'var(--apple-amber)' : (pnlPct >= 0 ? 'var(--apple-green)' : 'var(--apple-red)');
 
             const toBarPos = (pct) => Math.max(0, Math.min(100, ((pct + slDenom) / totalSpan) * 100));
+            const actualSlPct = (slPrice > 0 && entry > 0)
+                ? (isLong ? ((slPrice - entry) / entry) * 100 : ((entry - slPrice) / entry) * 100)
+                : -slDenom;
+            const slPos = toBarPos(actualSlPct);
             const milestones = [
                 { pos: toBarPos(tightTrig), label: 'TIGHT', trig: tightTrig, lock: tightLock, active: pnlPct >= tightTrig },
                 { pos: toBarPos(beTrig), label: 'BE', trig: beTrig, lock: beLock, active: pnlPct >= beTrig },
@@ -3008,7 +3015,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 }
             }
 
-            return { guardHtml, slText, tpText, tpProgress, progressColor, entryPos, fillLeft, fillWidth, milestones, ratchetHint, currentR, currentRText, openTimeText };
+            return { guardHtml, slText, tpText, tpProgress, progressColor, entryPos, slPos, actualSlPct, slPrice, decimals, fillLeft, fillWidth, milestones, ratchetHint, currentR, currentRText, openTimeText };
         }
 
         function renderPositionRiskBarHtml(riskInfo) {
@@ -3018,6 +3025,11 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 const bg = m.active ? 'var(--apple-amber)' : 'rgba(255,255,255,0.45)';
                 return `<span data-tip="${escapeHtml(tip)}" style="position:absolute; left:${m.pos.toFixed(1)}%; top:-2px; width:2px; height:9px; background:${bg}; border-radius:1px; transform:translateX(-50%); cursor:help; z-index:2;"></span>`;
             }).join('');
+
+            const slPctStr = `${riskInfo.actualSlPct >= 0 ? '+' : ''}${riskInfo.actualSlPct.toFixed(2)}%`;
+            const slPriceStr = riskInfo.slPrice > 0 ? `$${riskInfo.slPrice.toFixed(riskInfo.decimals || 4)} ` : '';
+            const slTickTip = `Stop Loss attivo: ${slPriceStr}(${slPctStr} vs entry) — sotto questa tacca rossa la posizione chiude`;
+            const slTickHtml = `<span data-tip="${escapeHtml(slTickTip)}" style="position:absolute; left:${riskInfo.slPos.toFixed(1)}%; top:-4px; width:3px; height:13px; background:var(--apple-red); border-radius:1.5px; box-shadow:0 0 6px rgba(255,69,58,0.85); transform:translateX(-50%); transition:left 0.3s ease; cursor:help; z-index:4;"></span>`;
 
             const rColor = riskInfo.currentR >= 0 ? 'var(--apple-green)' : 'var(--apple-red)';
             const centerMeta = riskInfo.openTimeText
@@ -3034,6 +3046,7 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                     <span data-tip="Entry (0%)" style="position:absolute; left:${riskInfo.entryPos.toFixed(1)}%; top:-2px; width:2px; height:9px; background:rgba(255,255,255,0.85); border-radius:1px; transform:translateX(-50%); z-index:2;"></span>
                     ${ticksHtml}
                     <div class="trade-target-fill" style="position:absolute; left:${riskInfo.fillLeft.toFixed(1)}%; width:${riskInfo.fillWidth.toFixed(1)}%; height:100%; border-radius:2.5px; background:${riskInfo.progressColor}; transition: width 0.3s ease, left 0.3s ease;"></div>
+                    ${slTickHtml}
                 </div>
                 <div style="margin-top: 5px; font-size: 10px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                     ${escapeHtml(riskInfo.ratchetHint)}
@@ -3900,15 +3913,16 @@ DASHBOARD_HTML = """<!DOCTYPE html>
                 console.error("Alpaca compass render error:", errAlpacaCompass);
             }
 
-            // 2. Acc Summary & Divisione Conti Distinti
-            const bEq = bWallet.total_equity || 0;
+            // 2. Acc Summary & Divisione Conti Distinti (solo capitale effettivamente usato: USDT su Bybit + USD su Alpaca)
+            const totBybitPnl = (bPositions || []).reduce((acc, p) => acc + (parseFloat(p.unrealized_pnl || 0) || 0), 0);
+            const usdtCash = (bWallet.coins && bWallet.coins.USDT != null) ? parseFloat(bWallet.coins.USDT) : parseFloat(bWallet.available_balance || 0);
+            const bEq = usdtCash + totBybitPnl;
             const aEq = parseFloat(aAcc.portfolio_value || 0);
             const totalEq = bEq + aEq;
 
             document.getElementById('total-equity').innerText = '$' + totalEq.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
             const beEl = document.getElementById('bybit-equity'); if (beEl) beEl.innerText = '$' + bEq.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
             
-            const usdtCash = (bWallet.coins && bWallet.coins.USDT) ? bWallet.coins.USDT : (bWallet.available_balance || 0);
             const bcEl = document.getElementById('bybit-cash'); if (bcEl) bcEl.innerText = 'Disponibile: $' + usdtCash.toLocaleString('en-US', {maximumFractionDigits: 0}) + ' USDT';
 
             const aeEl = document.getElementById('alpaca-equity'); if (aeEl) aeEl.innerText = '$' + aEq.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
@@ -6527,6 +6541,47 @@ async def handle_trade_history_detail_api(request):
         cap_val = None
         post_mortem = ""
         lesson = ""
+
+    # Per trade BYBIT aperti, riconcilia l'orario di apertura con l'esecuzione reale su Bybit
+    # (evita di mostrare l'orario di piazzamento di un ordine Limit eseguito minuti/ore dopo)
+    if is_open and broker == "BYBIT" and _bybit_service is not None and getattr(_bybit_service, "session", None) is not None:
+        try:
+            c_oid = str((matched or {}).get("client_order_id") or "").strip()
+            expected_exec_side = "Buy" if side_norm == "LONG" else "Sell"
+
+            def _fetch_bybit_fill_ms() -> int:
+                sess = _bybit_service.session
+                if c_oid:
+                    oh = sess.get_order_history(category="linear", symbol=symbol, orderLinkId=c_oid, limit=5)
+                    for o in (oh.get("result", {}).get("list", []) if isinstance(oh, dict) else []):
+                        if str(o.get("orderStatus") or "") == "Filled" and float(o.get("cumExecQty") or 0) > 0:
+                            ut = int(o.get("updatedTime") or 0)
+                            if ut > 0:
+                                return ut
+                ex = sess.get_executions(category="linear", symbol=symbol, limit=10)
+                for e in (ex.get("result", {}).get("list", []) if isinstance(ex, dict) else []):
+                    if str(e.get("side") or "") == expected_exec_side and float(e.get("execQty") or 0) > 0:
+                        et = int(e.get("execTime") or 0)
+                        if et > 0:
+                            return et
+                return 0
+
+            fill_ms = await asyncio.to_thread(_fetch_bybit_fill_ms)
+            if fill_ms > 0 and fill_ms < closed_ms and abs(fill_ms - opened_ms) > 60_000:
+                opened_ms = fill_ms
+                if matched and matched.get("id"):
+                    try:
+                        fill_iso = datetime.fromtimestamp(fill_ms / 1000.0, tz=_tz_it).isoformat()
+                        with sqlite3.connect(_trade_journal_service.db_path) as _conn:
+                            _conn.execute(
+                                "UPDATE trade_journal SET opened_at = ? WHERE id = ?",
+                                (fill_iso, int(matched["id"])),
+                            )
+                            _conn.commit()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
 
     ctx_parsed = _parse_entry_context(matched)
     tp_pct = float(ctx_parsed["tp_pct"]) if ctx_parsed.get("tp_pct") else None

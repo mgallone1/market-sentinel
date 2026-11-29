@@ -3587,7 +3587,8 @@ def _apply_dynamic_ratchet_and_exits(
     trail_handled = False
     if enable_peak_trail and entry_price > 0.0 and peak_pct >= float(trail_arm_pct):
         trail_handled = True
-        trail_lock_pct = max(float(early_be_lock_pct), peak_pct - float(trail_gap_pct))
+        eff_trail_gap_pct = min(float(trail_gap_pct), 0.25) if peak_pct >= 2.0 else float(trail_gap_pct)
+        trail_lock_pct = max(float(early_be_lock_pct), peak_pct - eff_trail_gap_pct)
         raw_trail_sl = (
             entry_price * (1.0 + trail_lock_pct / 100.0)
             if side_u == "LONG"
@@ -3614,7 +3615,7 @@ def _apply_dynamic_ratchet_and_exits(
                 if last_notified < 0.0 or (trail_lock_pct - last_notified) >= 0.25:
                     peak_entry["notified_trail_lock"] = trail_lock_pct
                     notification_events.append((
-                        f"📈 *PEAK TRAILING ATTIVO (GAP {trail_gap_pct:.2f}%)*\n"
+                        f"📈 *PEAK TRAILING ATTIVO (GAP {eff_trail_gap_pct:.2f}%)*\n"
                         f"────────────────────────\n"
                         f"• *Asset ({broker}):* `{symbol}` [{side_u}]\n"
                         f"• *Nuovo Stop:* `${target_sl:.4f}` (`{trail_lock_pct:+.2f}%` vs entry, picco `{peak_pct:+.2f}%`)\n"

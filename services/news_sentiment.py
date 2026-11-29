@@ -404,21 +404,25 @@ class NewsSentimentService:
 
         highest_shock = None
         highest_score = 0.0
+        max_age_min = float(max_age_hours) * 60.0
 
         for item in candidates:
+            age_min = item.get("age_minutes")
+            if age_min is not None and float(age_min) > max_age_min:
+                continue
             text = f"{item.get('title', '')} {item.get('summary', '')}".lower()
             
             geo_score = 0.0
             geo_matches = []
             for kw, weight in GEOPOLITICAL_KEYWORDS.items():
-                if kw in text:
+                if re.search(r"\b" + re.escape(kw) + r"\b", text):
                     geo_score += weight
                     geo_matches.append(kw)
 
             macro_score = 0.0
             macro_matches = []
             for kw, weight in MACRO_SHOCK_KEYWORDS.items():
-                if kw in text:
+                if re.search(r"\b" + re.escape(kw) + r"\b", text):
                     macro_score += weight
                     macro_matches.append(kw)
 
