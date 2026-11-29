@@ -109,8 +109,11 @@ class BybitExecutionService:
     sul conto Demo (Paper Trading) senza rischio di capitale reale.
     """
     def __init__(self):
-        self.api_key = os.getenv("BYBIT_API_KEY", "iOkhd2tFhimfMP9xwC").strip()
-        self.api_secret = os.getenv("BYBIT_API_SECRET", "QAvEzfyiV1lVEhKgAcwPgR3ULIAXWrHloA3m").strip()
+        # Credenziali solo da ambiente (.env): nessun valore di default nel codice.
+        self.api_key = os.getenv("BYBIT_API_KEY", "").strip()
+        self.api_secret = os.getenv("BYBIT_API_SECRET", "").strip()
+        if not self.api_key or not self.api_secret:
+            print("[!] BYBIT_API_KEY / BYBIT_API_SECRET non impostate: le chiamate private Bybit falliranno.")
         self.demo = os.getenv("BYBIT_DEMO", "true").lower() in ["true", "1", "yes"]
 
         self.session = HTTP(
