@@ -135,7 +135,7 @@ class TradeJournalService:
                     entry_context TEXT,             -- JSON: macro_bias, cycle_tempo, hurst_fld, cvd_ratio, rsi, obi_bias, sentinel_sentiment, sl_pct, tp_pct, atr_pct
                     post_mortem_analysis TEXT,      -- Sintesi diagnostica e lezione appresa
                     learned_lesson TEXT,
-                    status TEXT DEFAULT 'OPEN'      -- 'OPEN' | 'CLOSED'
+                    status TEXT DEFAULT 'OPEN'      -- 'PENDING' | 'OPEN' | 'CLOSED' | 'CANCELLED'
                 );
             """)
 
@@ -251,8 +251,16 @@ class TradeJournalService:
         client_order_id: Optional[str] = None,
         engine: str = "INTRADAY_MOMENTUM",
         context_key: Optional[str] = None,
+        status: str = "OPEN",
     ) -> str:
-        """Registra una nuova operazione aperta congelando il contesto esatto e le metriche di setup."""
+        """Registra una nuova operazione aperta congelando il contesto esatto e le metriche di setup.
+
+        status='PENDING' per un ordine Limit non ancora eseguito: la riga conserva motore e contesto e
+        passa a OPEN (activate_pending_entry) quando l'ordine e eseguito, o a CANCELLED se non lo e mai.
+        """
+        status_u = str(status or "OPEN").upper()
+        if status_u not in ("OPEN", "PENDING"):
+            raise ValueError(f"record_entry: status non valido {status!r}")
         now_dt = datetime.now(ROME_TZ)
         opened_at = now_dt.isoformat()
         ctx_copy = dict(context or {})
@@ -272,7 +280,7 @@ class TradeJournalService:
                         trade_id, broker, symbol, side, entry_price, notional_usd,
                         opened_at, entry_context, status, client_order_id, engine, context_key
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         trade_id,
@@ -283,17 +291,67 @@ class TradeJournalService:
                         float(notional_usd),
                         opened_at,
                         json.dumps(ctx_copy, ensure_ascii=False),
+                        status_u,
                         eff_client_order_id,
                         eff_engine,
                         eff_context_key,
                     ),
                 )
                 conn.commit()
-            print(f"📖 [Trade Journal] Registrato ingresso {trade_id} ({symbol} {side} @ ${entry_price:.4f})")
+            print(f"📖 [Trade Journal] Registrato ingresso {trade_id} ({symbol} {side} @ ${entry_price:.4f}, {status_u})")
             return trade_id
         except Exception as e:
             print(f"[!] Errore record_entry nel journal: {e}")
             return fallback_id
+
+    def get_pending_entries(self, broker: str) -> List[Dict[str, Any]]:
+        """Righe PENDING (ordini Limit piazzati e non ancora eseguiti) di un broker."""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT id, trade_id, broker, symbol, side, entry_price, notional_usd, opened_at,
+                       client_order_id, engine, context_key
+                FROM trade_journal
+                WHERE broker = ? AND status = 'PENDING'
+                ORDER BY opened_at ASC, id ASC
+                """,
+                (broker.upper(),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def activate_pending_entry(
+        self, trade_id: str, fill_price: Optional[float] = None, filled_at_iso: Optional[str] = None
+    ) -> bool:
+        """PENDING -> OPEN con prezzo e orario reali di esecuzione. Idempotente (False se non era PENDING)."""
+        with sqlite3.connect(self.db_path) as conn:
+            cur = conn.execute(
+                """
+                UPDATE trade_journal
+                SET status = 'OPEN',
+                    entry_price = CASE WHEN ? > 0 THEN ? ELSE entry_price END,
+                    opened_at = COALESCE(?, opened_at)
+                WHERE trade_id = ? AND status = 'PENDING'
+                """,
+                (float(fill_price or 0.0), float(fill_price or 0.0), filled_at_iso, trade_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def cancel_pending_entry(self, trade_id: str, reason: str) -> bool:
+        """PENDING -> CANCELLED (ordine mai eseguito). Esclusa da statistiche e apprendimento."""
+        now_iso = datetime.now(ROME_TZ).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            cur = conn.execute(
+                """
+                UPDATE trade_journal
+                SET status = 'CANCELLED', closed_at = ?, close_reason = ?, pnl_usd = 0.0, pnl_pct = 0.0
+                WHERE trade_id = ? AND status = 'PENDING'
+                """,
+                (now_iso, f"LIMIT_NOT_FILLED:{reason}"[:120], trade_id),
+            )
+            conn.commit()
+            return cur.rowcount > 0
 
     def record_exit(
         self,

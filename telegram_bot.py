@@ -3135,11 +3135,16 @@ _ALPACA_RISK_STAGE: Dict[str, str] = {}    # {symbol: "INITIAL" | "TIGHT_RISK" |
 _PEAK_PNL_STATE: Dict[str, Dict[str, float]] = {}  # {"BROKER:SYMBOL": {"peak": float, "opened_epoch": float, "notified_trail_lock": float}}
 _LAST_JOURNAL_DEDUP_TS: float = 0.0
 _JOURNAL_DEDUP_COOLDOWN_SEC: float = 1800.0
+# Time-Stop 6h disattivato su Bybit e su Alpaca (decisione del 29/11, commit 80db10b): nessuna chiusura per solo tempo.
+BYBIT_TIME_STOP_ENABLED: bool = False
+# Un ordine Limit PENDING che Bybit non restituisce piu (ne aperto ne nello storico) viene chiuso come CANCELLED dopo:
+PENDING_LIMIT_NOT_FOUND_MAX_HOURS: float = 6.0
 
 
 def _get_peak_state_path() -> str:
-    data_dir = os.getenv("DATA_DIR") or ("/app/data" if os.path.isdir("/app/data") else os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
-    return os.path.join(data_dir, "peak_pnl_state.json")
+    """Stessa directory persistente del trade journal (/app/data sul volume, altrimenti data/)."""
+    from services.trade_journal_service import get_trade_journal_db_path
+    return str(get_trade_journal_db_path().parent / "peak_pnl_state.json")
 
 
 def _load_peak_pnl_state() -> None:
@@ -4439,11 +4444,17 @@ def _risk_closed(broker, pnl):
 
 
 def _has_open_position(b_sym) -> bool:
-    """Race guard: rilegge le posizioni Bybit prima di aprire. In caso di errore di lettura, blocca (fail-safe)."""
+    """Race guard: rilegge posizioni e ordini Limit di ingresso pendenti del bot prima di aprire.
+
+    Un Limit non ancora eseguito conta come posizione: altrimenti alla barra successiva si piazzerebbe un
+    secondo ordine sullo stesso simbolo. In caso di errore di lettura, blocca (fail-safe).
+    """
     try:
-        return any(p.get("symbol") == b_sym for p in bybit_service.get_open_positions([b_sym]))
+        if any(p.get("symbol") == b_sym for p in bybit_service.get_open_positions([b_sym])):
+            return True
+        return any(o.get("symbol") == b_sym for o in bybit_service.get_pending_entry_orders())
     except Exception as e:
-        print(f"[!] Race guard: lettura posizioni fallita per {b_sym}: {e}. Ordine saltato.")
+        print(f"[!] Race guard: lettura posizioni/ordini fallita per {b_sym}: {e}. Ordine saltato.")
         return True
 
 
@@ -4562,6 +4573,88 @@ def _collect_bybit_signals(
         "signal": best_sig, "df_15m": df_15m, "last_c": last_c, "atr_pct": atr_pct,
         "prefer_limit": prefer_limit, "cycle_data": cycle_data, "cvd_info": cvd_info, "vol_ratio": vol_ratio,
     }
+
+
+def _reconcile_bybit_pending_entries(
+    open_symbols: set,
+    position_entry_prices: Optional[Dict[str, float]] = None,
+    bybit_equity: Optional[float] = None,
+    now_epoch: Optional[float] = None,
+) -> Dict[str, int]:
+    """Allinea le righe PENDING del journal allo stato reale degli ordini Limit su Bybit.
+
+    - eseguito (Filled, o quantita eseguita > 0): PENDING -> OPEN con prezzo/orario reali e _risk_opened;
+    - cancellato/rifiutato senza esecuzione: PENDING -> CANCELLED;
+    - non trovato: OPEN se c'e la posizione, CANCELLED dopo PENDING_LIMIT_NOT_FOUND_MAX_HOURS;
+    - errore di lettura: la riga resta PENDING e si riprova al ciclo successivo.
+    """
+    stats = {"activated": 0, "cancelled": 0, "pending": 0}
+    entry_prices = position_entry_prices or {}
+    now_ts = float(now_epoch if now_epoch is not None else time.time())
+    try:
+        rows = trade_journal_svc.get_pending_entries("BYBIT")
+    except Exception as e_rows:
+        print(f"[!] Warning lettura PENDING journal: {e_rows}")
+        return stats
+    for row in rows:
+        sym = str(row.get("symbol") or "")
+        link_id = str(row.get("client_order_id") or "")
+        trade_id = str(row.get("trade_id") or "")
+        if not sym or not trade_id:
+            continue
+        try:
+            info = bybit_service.get_order_by_link_id(sym, link_id) if link_id else None
+        except Exception as e_ord:
+            print(f"[!] Warning stato ordine {sym} {link_id}: {e_ord}")
+            stats["pending"] += 1
+            continue
+
+        status = str((info or {}).get("order_status") or "")
+        cum_qty = float((info or {}).get("cum_exec_qty") or 0.0)
+        if info is not None and (status == "Filled" or cum_qty > 0.0):
+            fill_p = float(info.get("avg_price") or 0.0) or float(entry_prices.get(sym, 0.0) or 0.0)
+            upd_ms = int(info.get("updated_ms") or 0)
+            fill_iso = datetime.fromtimestamp(upd_ms / 1000.0, tz=ZoneInfo("Europe/Rome")).isoformat() if upd_ms > 0 else None
+            if trade_journal_svc.activate_pending_entry(trade_id, fill_price=fill_p, filled_at_iso=fill_iso):
+                _risk_opened("BYBIT", bybit_equity)
+                stats["activated"] += 1
+            continue
+        if info is not None and status in ("Cancelled", "Rejected", "Deactivated", "PartiallyFilledCanceled"):
+            if trade_journal_svc.cancel_pending_entry(trade_id, str(info.get("reject_reason") or status)):
+                stats["cancelled"] += 1
+            continue
+        if info is None:
+            if sym in open_symbols:
+                if trade_journal_svc.activate_pending_entry(trade_id, fill_price=float(entry_prices.get(sym, 0.0) or 0.0)):
+                    _risk_opened("BYBIT", bybit_equity)
+                    stats["activated"] += 1
+                continue
+            opened_dt = None
+            try:
+                opened_dt = datetime.fromisoformat(str(row.get("opened_at")))
+            except Exception:
+                pass
+            age_h = (now_ts - opened_dt.timestamp()) / 3600.0 if opened_dt else float("inf")
+            if age_h >= PENDING_LIMIT_NOT_FOUND_MAX_HOURS:
+                if trade_journal_svc.cancel_pending_entry(trade_id, "NOT_FOUND"):
+                    stats["cancelled"] += 1
+                continue
+        stats["pending"] += 1
+    return stats
+
+
+def _pending_orders_as_exposure(pending_orders: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Ordini Limit pendenti del bot nella stessa forma delle posizioni (per esposizione, concorrenza e RiskGate)."""
+    return [
+        {
+            "symbol": o.get("symbol"),
+            "entry_price": float(o.get("price") or 0.0),
+            "size": float(o.get("qty") or 0.0),
+            "stop_loss": float(o.get("stop_loss") or 0.0),
+            "pending_order": True,
+        }
+        for o in pending_orders
+    ]
 
 
 def _evaluate_and_trade_bybit_candidate(
@@ -4685,25 +4778,27 @@ def _evaluate_and_trade_bybit_candidate(
     if not is_pending_limit:
         _risk_opened("BYBIT", bybit_equity)
     fill_p = float(order_res.get("price") or ref_p)
-    if not is_pending_limit:
-        try:
-            trade_journal_svc.record_entry(
-                broker="BYBIT", symbol=b_sym, side=sig_side, entry_price=fill_p, notional_usd=eff_notional,
-                context={
-                    "macro_bias": macro_bias, "cycle_tempo": cycle_data.get("tempo_battleplan", ""),
-                    "hurst_fld": float(cycle_data.get("hurst_fld_value", 0.0) or 0.0),
-                    "funding_rate": c_funding, "alpha_btc": c_alpha,
-                    "cvd_ratio": cvd_info.get("ratio", 1.0), "rsi": best_sig.get("features", {}).get("rsi"),
-                    "vol_ratio": round(vol_ratio, 2), "sl_pct": sl_pct, "tp_pct": tp_pct,
-                    "atr_pct": round(atr_pct, 3), "engine": chosen_engine, "context_key": context_key,
-                    "order_type": order_type, "alloc_mode": alloc_info.get("mode"), "alloc_scale": alloc_info.get("scale"),
-                    "sentinel_sentiment": sentinel_data.get("sentiment"), "sentinel_reasons": sentinel_data.get("reasons", []),
-                    **_tm_journal_fields(tm_res), "signal_score": best_sig.get("score"),
-                },
-                client_order_id=link_id, engine=chosen_engine, context_key=context_key,
-            )
-        except Exception as e_j:
-            print(f"[!] Warning trade journal entry: {e_j}")
+    # Il Limit non eseguito viene registrato PENDING (con tutto il contesto): diventa OPEN all'esecuzione
+    # (_reconcile_bybit_pending_entries, che chiama anche _risk_opened) o CANCELLED se non viene mai eseguito.
+    try:
+        trade_journal_svc.record_entry(
+            broker="BYBIT", symbol=b_sym, side=sig_side, entry_price=fill_p, notional_usd=eff_notional,
+            context={
+                "macro_bias": macro_bias, "cycle_tempo": cycle_data.get("tempo_battleplan", ""),
+                "hurst_fld": float(cycle_data.get("hurst_fld_value", 0.0) or 0.0),
+                "funding_rate": c_funding, "alpha_btc": c_alpha,
+                "cvd_ratio": cvd_info.get("ratio", 1.0), "rsi": best_sig.get("features", {}).get("rsi"),
+                "vol_ratio": round(vol_ratio, 2), "sl_pct": sl_pct, "tp_pct": tp_pct,
+                "atr_pct": round(atr_pct, 3), "engine": chosen_engine, "context_key": context_key,
+                "order_type": order_type, "alloc_mode": alloc_info.get("mode"), "alloc_scale": alloc_info.get("scale"),
+                "sentinel_sentiment": sentinel_data.get("sentiment"), "sentinel_reasons": sentinel_data.get("reasons", []),
+                **_tm_journal_fields(tm_res), "signal_score": best_sig.get("score"),
+            },
+            client_order_id=link_id, engine=chosen_engine, context_key=context_key,
+            status=("PENDING" if is_pending_limit else "OPEN"),
+        )
+    except Exception as e_j:
+        print(f"[!] Warning trade journal entry: {e_j}")
 
     boost_txt = f"\n• *Sentinella Macro/News:* `{sentinel_data.get('sentiment')}` ({', '.join(sentinel_data.get('reasons', ['Allineato']))})" if sentinel_data.get("reasons") else ""
     tm_txt = _tm_notification_text(tm_res, None)
@@ -4729,6 +4824,18 @@ def _sync_crypto_risk_and_screening():
     notification_events = []
     try:
         _maybe_deduplicate_journal()
+        # Prima della riconciliazione delle chiusure: un Limit eseguito e chiuso tra due cicli deve essere gia OPEN
+        # perche get_closed_pnl lo abbini alla sua riga (altrimenti resterebbe una riga OPEN fantasma).
+        try:
+            _pos_now = bybit_service.get_open_positions()
+            _pend_stats = _reconcile_bybit_pending_entries(
+                {bp["symbol"] for bp in _pos_now},
+                {bp["symbol"]: float(bp.get("entry_price", 0.0) or 0.0) for bp in _pos_now},
+            )
+            if _pend_stats.get("activated") or _pend_stats.get("cancelled"):
+                print(f"[Journal] Limit PENDING riconciliati: {_pend_stats}")
+        except Exception as e_pend:
+            print(f"[!] Warning riconciliazione Limit PENDING: {e_pend}")
         try:
             closed_res = bybit_service.session.get_closed_pnl(category="linear", limit=30)
             raw_closed = closed_res.get("result", {}).get("list", []) if isinstance(closed_res, dict) and closed_res.get("retCode") == 0 else []
@@ -4817,7 +4924,7 @@ def _sync_crypto_risk_and_screening():
                 notification_events=notification_events,
                 macro_close_thresh=-0.10,
                 peak_state_map=_PEAK_PNL_STATE,
-                enable_time_stop=True,
+                enable_time_stop=BYBIT_TIME_STOP_ENABLED,
             )
         _save_peak_pnl_state()
 
@@ -4827,6 +4934,15 @@ def _sync_crypto_risk_and_screening():
 
         _risk_observe("BYBIT", bybit_equity)
         bybit_positions = bybit_service.get_open_positions()
+        # Gli ordini Limit di ingresso ancora pendenti contano come posizioni per esposizione 70%, numero massimo
+        # di trade contemporanei e rischio aperto del RiskGate. Se non si riescono a leggere, niente nuovi ingressi.
+        try:
+            pending_exposure = _pending_orders_as_exposure(bybit_service.get_pending_entry_orders())
+            pending_read_ok = True
+        except Exception as e_po:
+            print(f"[!] Lettura ordini pendenti Bybit fallita: {e_po}. Nessun nuovo ingresso in questo ciclo.")
+            pending_exposure, pending_read_ok = [], False
+        bybit_positions = list(bybit_positions) + pending_exposure
         active_bybit_syms = {bp["symbol"] for bp in bybit_positions}
 
         current_invested_bybit = sum(float(bp.get("size", 0.0) or 0.0) * float(bp.get("entry_price", 0.0) or 0.0) for bp in bybit_positions)
@@ -4836,7 +4952,7 @@ def _sync_crypto_risk_and_screening():
         max_conc = _get_max_concurrent_trades()
 
         # Screening ingressi multi-engine (fino al cap 70% ed a RiskConfig.max_concurrent_trades)
-        if available_risk_budget_bybit >= 1000.0 and macro_bias in ["BULLISH", "BEARISH", "NEUTRAL"]:
+        if pending_read_ok and available_risk_budget_bybit >= 1000.0 and macro_bias in ["BULLISH", "BEARISH", "NEUTRAL"]:
             bybit_candidates = [
                 ("SOLUSDT", "SOL-USD", "Solana"),
                 ("BTCUSDT", "BTC-USD", "Bitcoin"),
