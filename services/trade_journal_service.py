@@ -326,22 +326,29 @@ class TradeJournalService:
                 ).fetchone()
 
                 if not row:
-                    # Verifica dedupe su 10 minuti prima di inserire un record untracked retroattivo
-                    recent_untracked = cur.execute(
+                    # Verifica dedupe su 10 minuti contro QUALSIASI record CLOSED recente (reale o untracked)
+                    # per evitare righe fantasma 'UNKNOWN' quando il trade è già stato chiuso/riconciliato.
+                    recent_closed = cur.execute(
                         """
-                        SELECT closed_at, pnl_usd FROM trade_journal
+                        SELECT trade_id, side, closed_at, pnl_usd FROM trade_journal
                         WHERE broker = ? AND symbol = ? AND status = 'CLOSED'
-                          AND trade_id LIKE '%_untracked_%'
-                        ORDER BY closed_at DESC LIMIT 10
+                        ORDER BY closed_at DESC LIMIT 15
                         """,
                         (broker_u, symbol),
                     ).fetchall()
-                    for rec in recent_untracked:
+                    cur_pnl = float(pnl_usd)
+                    for rec in recent_closed:
+                        rec_dt = _parse_iso_dt(rec["closed_at"])
+                        if rec_dt is None:
+                            continue
+                        dt_diff = abs((now_dt - rec_dt).total_seconds())
                         rec_pnl = float(rec["pnl_usd"] or 0.0)
-                        if abs(rec_pnl - float(pnl_usd)) <= 0.01:
-                            rec_dt = _parse_iso_dt(rec["closed_at"])
-                            if rec_dt is not None and abs((now_dt - rec_dt).total_seconds()) <= 600.0:
-                                return None
+                        pnl_tol = max(0.05, abs(cur_pnl) * 0.15) if "_untracked_" not in str(rec["trade_id"] or "") else 0.01
+                        same_sign = (cur_pnl >= 0 and rec_pnl >= 0) or (cur_pnl < 0 and rec_pnl < 0)
+                        if dt_diff <= 120.0 and same_sign and abs(rec_pnl - cur_pnl) <= max(5.0, pnl_tol):
+                            return None
+                        if dt_diff <= 600.0 and abs(rec_pnl - cur_pnl) <= 0.01:
+                            return None
 
                     trade_id = self._unique_trade_id(
                         conn, f"{broker_u}_{symbol}_untracked", int(now_dt.timestamp() * 1000)
@@ -449,7 +456,7 @@ class TradeJournalService:
                 conn.row_factory = sqlite3.Row
                 rows = conn.execute(
                     """
-                    SELECT id, trade_id, broker, symbol, opened_at, closed_at, pnl_usd,
+                    SELECT id, trade_id, broker, symbol, side, opened_at, closed_at, pnl_usd,
                            exit_price, fees_usd, close_reason, entry_context
                     FROM trade_journal
                     WHERE status = 'CLOSED' AND closed_at IS NOT NULL AND pnl_usd IS NOT NULL
@@ -514,6 +521,38 @@ class TradeJournalService:
 
                     if surv_fees != float(survivor["fees_usd"] or 0.0) or surv_reason != str(survivor["close_reason"] or ""):
                         survivor_updates.append((surv_fees, surv_reason, int(survivor["id"])))
+
+                # Passaggio 2: elimina righe fantasma UNKNOWN / _untracked_ entro 120s da una chiusura reale (LONG/SHORT)
+                delete_set = set(ids_to_delete)
+                reals_by_sym: Dict[tuple, List[sqlite3.Row]] = {}
+                unknown_candidates: List[sqlite3.Row] = []
+                for row in rows:
+                    rid = int(row["id"])
+                    if rid in delete_set:
+                        continue
+                    r_side = _normalize_journal_side(row["side"])
+                    r_tid = str(row["trade_id"] or "")
+                    if r_side in ("LONG", "SHORT") and "_untracked_" not in r_tid:
+                        reals_by_sym.setdefault((str(row["broker"] or "").upper(), str(row["symbol"] or "")), []).append(row)
+                    elif r_side == "" or "_untracked_" in r_tid:
+                        unknown_candidates.append(row)
+
+                for u_row in unknown_candidates:
+                    u_dt = _parse_iso_dt(u_row["closed_at"])
+                    if u_dt is None:
+                        continue
+                    u_pnl = float(u_row["pnl_usd"] or 0.0)
+                    key = (str(u_row["broker"] or "").upper(), str(u_row["symbol"] or ""))
+                    for r_row in reals_by_sym.get(key, []):
+                        r_dt = _parse_iso_dt(r_row["closed_at"])
+                        if r_dt is None or abs((u_dt - r_dt).total_seconds()) > 120.0:
+                            continue
+                        r_pnl = float(r_row["pnl_usd"] or 0.0)
+                        same_sign = (u_pnl >= 0 and r_pnl >= 0) or (u_pnl < 0 and r_pnl < 0)
+                        if same_sign and abs(u_pnl - r_pnl) <= max(5.0, abs(r_pnl) * 0.15):
+                            ids_to_delete.append(int(u_row["id"]))
+                            delete_set.add(int(u_row["id"]))
+                            break
 
                 for new_fees, new_reason, surv_id in survivor_updates:
                     conn.execute(

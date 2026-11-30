@@ -604,6 +604,35 @@ class TestLearningEngineWave1(unittest.TestCase):
             self.assertAlmostEqual(xrp_rows[0]["fees_usd"], 2.4, places=2)
             self.assertEqual(xrp_rows[0]["close_reason"], "RATCHET_LOCK")
 
+    def test_record_close_skips_unknown_when_recent_real_close_exists(self):
+        from datetime import datetime, timezone
+        journal = TradeJournalService(db_path=self.db_path)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO trade_journal (
+                    trade_id, broker, symbol, side, entry_price, notional_usd,
+                    opened_at, closed_at, exit_price, pnl_usd, pnl_pct, close_reason,
+                    status, fees_usd, entry_context
+                ) VALUES (?, 'BYBIT', 'AVAXUSDT', 'SHORT', 6.361, 1000.0, ?, ?, 6.427, -181.89, -1.04, 'STOP_LOSS', 'CLOSED', 1.2, '{}')
+                """,
+                ("BYBIT_AVAXUSDT_real_1", now_iso, now_iso),
+            )
+            conn.commit()
+        # record_exit senza OPEN non deve creare una riga UNKNOWN duplicata anche con pnl leggermente diverso
+        journal.record_exit(
+            broker="BYBIT",
+            symbol="AVAXUSDT",
+            exit_price=6.361,
+            pnl_usd=-183.60,
+            pnl_pct=-1.04,
+            close_reason="STOP_LOSS",
+        )
+        with sqlite3.connect(self.db_path) as conn:
+            cnt = conn.execute("SELECT COUNT(*) FROM trade_journal WHERE symbol='AVAXUSDT'").fetchone()[0]
+            self.assertEqual(cnt, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
