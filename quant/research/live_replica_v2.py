@@ -57,11 +57,11 @@ from services.strategy_engines_service import (
 
 M1 = pd.Timedelta(minutes=1)
 M2 = pd.Timedelta(minutes=2)
-OUT = Path("reports/live_replica_v2")
+OUT = Path(os.environ.get("LIVE_REPLICA_V2_OUT", "reports/live_replica_v2"))
 FEE_RT_PCT = 0.12
 SHADOW_H = pd.Timedelta(hours=6)
 ALLOC_HL_DAYS = 35.0
-OBI_WINDOW = ("2026-06-01", "2026-11-30")  # finestra con order book Bybit scaricato (scelta prima dei risultati)
+OBI_WINDOW = ("2026-06-01", "2026-11-30")  # order book Bybit: un giorno ogni 2 in questa finestra (scelta prima dei risultati)
 
 
 # ================================================================ dati
@@ -778,6 +778,14 @@ def _window(tr: pd.DataFrame, lo, hi) -> pd.DataFrame:
     return tr[(et >= pd.Timestamp(lo, tz="UTC")) & (et < pd.Timestamp(hi, tz="UTC") + pd.Timedelta(days=1))]
 
 
+def _obi_days(tr: pd.DataFrame) -> pd.DataFrame:
+    """Trade aperti in un giorno (per quel simbolo) con order book Bybit ricostruito."""
+    days = {s: set(bybit_public.available_days("ob", s)) for s in tr["symbol"].unique()}
+    d = pd.to_datetime(tr["entry_t"], utc=True).dt.strftime("%Y-%m-%d")
+    keep = [dd in days.get(sym, ()) for sym, dd in zip(tr["symbol"], d)]
+    return tr[np.asarray(keep, bool)]
+
+
 def _window_stats(tr: pd.DataFrame) -> Dict[str, Any]:
     if tr.empty:
         return {"n": 0}
@@ -804,7 +812,7 @@ def report(start: str, end: str) -> None:
         eq = pd.read_csv(OUT / f"equity_{vname}.csv", index_col=0, parse_dates=True).iloc[:, 0]
         m = _metrics(tr, eq)
         m["rejections"] = json.loads((OUT / f"rejections_{vname}.json").read_text())
-        m["window_obi"] = _window_stats(_window(tr, *OBI_WINDOW))
+        m["window_obi"] = _window_stats(_obi_days(tr))
         if mg_from:
             m["window_metagate"] = _window_stats(_window(tr, pd.Timestamp(mg_from).strftime("%Y-%m-%d"), end))
         res["variants"][vname] = m

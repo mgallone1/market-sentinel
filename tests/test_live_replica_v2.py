@@ -89,3 +89,10 @@ def test_alloc_state_matches_production_allocation_math():
         assert a["n_eff"] == pytest.approx(b["n_eff"], abs=0.01)
         assert a["mean_r"] == pytest.approx(b["mean_r"], abs=1e-3)
         assert a["lcb_r"] == pytest.approx(b["lcb_r"], abs=1e-3)
+
+
+def test_bybit_index_is_nanoseconds():
+    # asi8 deve essere in ns come i dati Binance: con indice in secondi le searchsorted sbagliano di 1e9
+    day = pd.Timestamp("2024-01-15", tz="UTC")
+    b = trades_to_minutes(np.array([day.timestamp() + 1.0]), np.array([True]), np.array([1.0]), np.array([10.0]), day)
+    assert b.index.asi8[0] == day.value

@@ -111,7 +111,7 @@ def trades_to_minutes(ts: np.ndarray, side_buy: np.ndarray, size: np.ndarray, pr
     lo = np.maximum(k - CVD_WINDOW, 0)
     bars["cvd50_buy"] = cb[k] - cb[lo]
     bars["cvd50_sell"] = cs[k] - cs[lo]
-    bars.index = pd.to_datetime(full * 60, unit="s", utc=True)
+    bars.index = pd.to_datetime(full * 60, unit="s", utc=True).as_unit("ns")
     bars.index.name = "ts"
     return bars.dropna(subset=["close"])
 
@@ -139,7 +139,8 @@ def _trades_day(sym: str, day: str) -> str:
 def replay_orderbook_minutes(lines, levels: int = OB_LEVELS) -> pd.DataFrame:
     """Ricostruisce il libro da snapshot+delta e registra lo stato top-N a ogni confine di minuto.
 
-    Il valore del minuto m e' lo stato dopo tutti i messaggi con ts < fine del minuto m.
+    Il valore del minuto m e' lo stato dopo tutti i messaggi con ts < fine del minuto m. Gli aggiornamenti di un
+    minuto vengono applicati in blocco (dict.update conserva l'ultimo per livello, nell'ordine dei messaggi).
     """
     try:
         import orjson
@@ -147,16 +148,30 @@ def replay_orderbook_minutes(lines, levels: int = OB_LEVELS) -> pd.DataFrame:
     except ImportError:  # pragma: no cover
         import json
         loads = json.loads
-    bids: dict[str, float] = {}
-    asks: dict[str, float] = {}
+    bids: dict = {}
+    asks: dict = {}
+    bl: list = []
+    al: list = []
     rows = []
     boundary = None
 
+    def _flush():
+        nonlocal bl, al
+        if bl:
+            bids.update(bl)
+            bl = []
+        if al:
+            asks.update(al)
+            al = []
+
     def _snap(edge_ms):
+        nonlocal bids, asks
+        bids = {p: q for p, q in bids.items() if float(q) != 0.0}
+        asks = {p: q for p, q in asks.items() if float(q) != 0.0}
         bb = sorted(bids, key=float, reverse=True)[:levels]
         aa = sorted(asks, key=float)[:levels]
-        bv = float(sum(bids[p] for p in bb))
-        av = float(sum(asks[p] for p in aa))
+        bv = float(sum(float(bids[p]) for p in bb))
+        av = float(sum(float(asks[p]) for p in aa))
         tot = bv + av
         rows.append((edge_ms - 60_000, (bv - av) / tot if tot > 0 else 0.0, bv, av))
 
@@ -165,33 +180,27 @@ def replay_orderbook_minutes(lines, levels: int = OB_LEVELS) -> pd.DataFrame:
         ts = int(m["ts"])
         if boundary is None:
             boundary = (ts // 60_000 + 1) * 60_000
-        while ts >= boundary:
-            if bids or asks:
-                _snap(boundary)
-            boundary += 60_000
+        if ts >= boundary:
+            _flush()
+            while ts >= boundary:
+                if bids or asks:
+                    _snap(boundary)
+                boundary += 60_000
         d = m["data"]
         if m.get("type") == "snapshot":
-            bids = {p: float(q) for p, q in d.get("b", [])}
-            asks = {p: float(q) for p, q in d.get("a", [])}
+            bl, al = [], []
+            bids = dict(d.get("b", []))
+            asks = dict(d.get("a", []))
             continue
-        for p, q in d.get("b", []):
-            qf = float(q)
-            if qf == 0.0:
-                bids.pop(p, None)
-            else:
-                bids[p] = qf
-        for p, q in d.get("a", []):
-            qf = float(q)
-            if qf == 0.0:
-                asks.pop(p, None)
-            else:
-                asks[p] = qf
+        bl.extend(d.get("b", []))
+        al.extend(d.get("a", []))
+    _flush()
     if boundary is not None and (bids or asks):
         _snap(boundary)
     if not rows:
         return pd.DataFrame(columns=["obi15", "bid15", "ask15"])
     out = pd.DataFrame(rows, columns=["t", "obi15", "bid15", "ask15"])
-    out.index = pd.to_datetime(out.pop("t"), unit="ms", utc=True)
+    out.index = pd.DatetimeIndex(pd.to_datetime(out.pop("t"), unit="ms", utc=True)).as_unit("ns")
     out.index.name = "ts"
     return out[~out.index.duplicated(keep="last")]
 
@@ -214,9 +223,9 @@ def _ob_day(sym: str, day: str) -> str:
 
 # ----------------------------------------------------------------------------------------------- API
 
-def _days(start, end) -> list[str]:
-    return [d.strftime("%Y-%m-%d") for d in pd.date_range(pd.Timestamp(start).normalize(),
-                                                          pd.Timestamp(end).normalize(), freq="D")]
+def _days(start, end, every: int = 1) -> list[str]:
+    days = pd.date_range(pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize(), freq="D")
+    return [d.strftime("%Y-%m-%d") for d in days[::max(1, int(every))]]
 
 
 def _job(args):
@@ -227,9 +236,9 @@ def _job(args):
         return kind, sym, day, f"error: {e}"
 
 
-def download(kind: str, symbols, start, end, workers: int = 4, progress_every: int = 50) -> dict:
-    """Scarica e riduce in cache tutti i giorni mancanti. Ritorna il conteggio degli esiti."""
-    jobs = [(kind, s, d) for d in _days(start, end) for s in symbols
+def download(kind: str, symbols, start, end, workers: int = 4, progress_every: int = 50, every: int = 1) -> dict:
+    """Scarica e riduce in cache i giorni mancanti (uno ogni `every`). Ritorna il conteggio degli esiti."""
+    jobs = [(kind, s, d) for d in _days(start, end, every) for s in symbols
             if not _cache_file(TRADES_CACHE if kind == "trades" else OB_CACHE, s, d).exists()]
     counts: dict[str, int] = {}
     with ProcessPoolExecutor(max_workers=workers) as ex:
@@ -243,6 +252,14 @@ def download(kind: str, symbols, start, end, workers: int = 4, progress_every: i
     return counts
 
 
+def available_days(kind: str, symbol: str) -> list[str]:
+    """Giorni in cache con dati (esclusi i marcatori di giorno mancante)."""
+    root = (TRADES_CACHE if kind == "trades" else OB_CACHE) / symbol
+    if not root.exists():
+        return []
+    return sorted(p.name[:10] for p in root.glob("*.pkl.gz") if p.stat().st_size > 200)
+
+
 def load(kind: str, symbol: str, start, end) -> pd.DataFrame:
     root = TRADES_CACHE if kind == "trades" else OB_CACHE
     parts = []
@@ -253,6 +270,7 @@ def load(kind: str, symbol: str, start, end) -> pd.DataFrame:
     if not parts:
         return pd.DataFrame()
     out = pd.concat(parts).sort_index()
+    out.index = pd.DatetimeIndex(out.index).as_unit("ns")  # stessa risoluzione dei dati Binance (asi8 in ns)
     return out[~out.index.duplicated(keep="last")]
 
 
@@ -272,6 +290,7 @@ if __name__ == "__main__":
     ap.add_argument("--start", required=True)
     ap.add_argument("--end", required=True)
     ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--every", type=int, default=1, help="un giorno ogni N (order book: file molto grandi)")
     a = ap.parse_args()
     logging.basicConfig(level=logging.INFO)
-    print(download(a.kind, a.symbols.split(","), a.start, a.end, workers=a.workers))
+    print(download(a.kind, a.symbols.split(","), a.start, a.end, workers=a.workers, every=a.every))
