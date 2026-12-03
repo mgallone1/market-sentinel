@@ -34,6 +34,7 @@ from services.trade_journal_service import (
 
 # Fee realistiche di default (Round-Trip) per valutazione netta
 BYBIT_DEFAULT_RT_FEE_PCT = 0.12
+CRYPTO_SHADOW_HORIZON_HOURS = 6.0
 ALPACA_DEFAULT_RT_FEE_PCT = 0.02
 
 # Parametri baseline di uscita in multipli di ATR (1.4x ATR SL, R:R 1:3 -> 4.2x ATR TP)
@@ -625,13 +626,18 @@ def _load_context_observations(
 
         shadow_rows = conn.execute(
             """
-            SELECT broker, symbol, side, engine, context_key, created_at, evaluated_at, virtual_r
+            SELECT broker, symbol, side, engine, context_key, created_at, evaluated_at, virtual_r, reject_reason
             FROM signal_shadows
             WHERE status = 'EVALUATED' AND virtual_r IS NOT NULL
             """
         ).fetchall()
 
         for s in shadow_rows:
+            # Solo segnali che il motore AVEVA emesso e che sono stati fermati a valle (stessa popolazione dei
+            # trade reali). I candidati scartati dai filtri del motore (LOW_ADX_CHOP, CVD_SHIELD, ...) sono un'altra
+            # popolazione e falsavano la stima del contesto.
+            if not _is_downstream_rejection(s["reject_reason"]):
+                continue
             ts_dt = _parse_iso_dt(s["evaluated_at"]) or _parse_iso_dt(s["created_at"]) or now_dt
             age_days = max(0.0, (now_dt - ts_dt).total_seconds() / 86400.0)
             w = 0.5 ** (age_days / hl)
@@ -652,6 +658,17 @@ def _load_context_observations(
             )
 
     return obs
+
+
+_DOWNSTREAM_REJECTIONS = {
+    "SENTINEL_SHIELD", "META_GATE", "SHADOW_ALLOCATOR", "SHADOW_BLOCKED", "RISK_GATE", "BTC_4H_BEAR_NO_LONG",
+    "LATE_SESSION_NO_TIME", "LATE_SESSION_WEAK_SETUP",
+}
+
+
+def _is_downstream_rejection(reason: Any) -> bool:
+    r = str(reason or "").strip().upper()
+    return r in _DOWNSTREAM_REJECTIONS or r.startswith("TIMEMACHINE")
 
 
 def _compute_allocation_from_obs(
@@ -932,6 +949,18 @@ def run_evaluation_cycle(
                 session_open_still = False
                 if str(sh["broker"]).upper() == "ALPACA":
                     fwd_df, session_open_still = _truncate_to_equity_session(fwd_df, cdt)
+                else:
+                    # Orizzonte fisso (= time-stop live 6h) invece di "fino a quando gira il job": l'esito
+                    # TIME_EXIT non deve dipendere dall'orario di valutazione. Si attende la fine dell'orizzonte.
+                    horizon_end = created_ts + pd.Timedelta(hours=CRYPTO_SHADOW_HORIZON_HOURS)
+                    fwd_df = fwd_df[fwd_df.index < horizon_end]
+                    bar_td = (fwd_df.index[1] - fwd_df.index[0]) if len(fwd_df) >= 2 else pd.Timedelta(minutes=15)
+                    horizon_complete = (len(fwd_df) > 0) and (fwd_df.index[-1] + bar_td >= horizon_end)
+                    session_open_still = not horizon_complete
+                    # barra in formazione: esclusa
+                    now_ts = pd.Timestamp.now(tz="UTC")
+                    if len(fwd_df) and fwd_df.index[-1] + bar_td > now_ts:
+                        fwd_df = fwd_df.iloc[:-1]
                 if fwd_df.empty:
                     continue
                 fee_rt = (

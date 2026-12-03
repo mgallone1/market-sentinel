@@ -13,6 +13,44 @@ from typing import Dict, Any, List, Optional
 
 logger = logging.getLogger(__name__)
 
+def aggregate_closed_slices(slices: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Unisce le fette FIFO dello stesso ordine di uscita in un unico round-trip.
+
+    Un'uscita eseguita in piu' fill (o che chiude piu' lotti d'ingresso) generava piu' record: la
+    riconciliazione ne abbinava solo uno alla riga OPEN del journal e il PnL del resto si perdeva
+    (perdita giornaliera e serie di perdite del risk manager sottostimate).
+    """
+    groups: Dict[Any, Dict[str, Any]] = {}
+    order: List[Any] = []
+    for i, c in enumerate(slices):
+        oid = c.get('exit_order_id')
+        key = (c.get('symbol'), c.get('side'), oid) if oid else ('_single', i)
+        g = groups.get(key)
+        if g is None:
+            g = dict(c)
+            g['_entry_val'] = c['entry_price'] * c['qty']
+            g['_exit_val'] = c['exit_price'] * c['qty']
+            groups[key] = g
+            order.append(key)
+            continue
+        g['qty'] += c['qty']
+        g['pnl'] += c['pnl']
+        g['_entry_val'] += c['entry_price'] * c['qty']
+        g['_exit_val'] += c['exit_price'] * c['qty']
+        if str(c.get('raw_time', '')) > str(g.get('raw_time', '')):
+            g['raw_time'], g['date'], g['time'] = c.get('raw_time'), c.get('date'), c.get('time')
+    out = []
+    for key in order:
+        g = groups[key]
+        q = g['qty'] or 1.0
+        g['entry_price'] = g.pop('_entry_val') / q
+        g['exit_price'] = g.pop('_exit_val') / q
+        ep, xp = g['entry_price'], g['exit_price']
+        g['pnl_pct'] = (((ep - xp) if g.get('side') == 'SHORT' else (xp - ep)) / ep * 100) if ep else 0.0
+        out.append(g)
+    return out
+
+
 class AlpacaExecutionService:
     def __init__(self):
         self.api_key = os.environ.get("ALPACA_API_KEY", "").strip()
@@ -116,7 +154,8 @@ class AlpacaExecutionService:
                     'side': a.get('side'),
                     'qty': float(a.get('qty', 0)),
                     'price': float(a.get('price', 0)),
-                    'time': a.get('transaction_time', '')
+                    'time': a.get('transaction_time', ''),
+                    'order_id': a.get('order_id') or a.get('id') or '',
                 })
 
             closed_trades = []
@@ -128,6 +167,7 @@ class AlpacaExecutionService:
                     qty = f['qty']
                     price = f['price']
                     t = f['time']
+                    oid = f.get('order_id', '')
                     try:
                         dt_utc = datetime.datetime.fromisoformat(t.replace('Z', '+00:00'))
                         dt_rome = dt_utc.astimezone(rome_tz)
@@ -155,7 +195,8 @@ class AlpacaExecutionService:
                                     'pnl_pct': ((sprice - price) / sprice) * 100 if sprice else 0.0,
                                     'date': trade_date_str,
                                     'time': trade_time_str,
-                                    'raw_time': t
+                                    'raw_time': t,
+                                    'exit_order_id': oid,
                                 })
                             qty -= m_qty
                             if sqty - m_qty > 1e-6:
@@ -181,7 +222,8 @@ class AlpacaExecutionService:
                                     'pnl_pct': ((price - bprice) / bprice) * 100 if bprice else 0.0,
                                     'date': trade_date_str,
                                     'time': trade_time_str,
-                                    'raw_time': t
+                                    'raw_time': t,
+                                    'exit_order_id': oid,
                                 })
                             qty -= m_qty
                             if bqty - m_qty > 1e-6:
@@ -191,6 +233,7 @@ class AlpacaExecutionService:
                         if qty > 1e-6:
                             short_queue.append((qty, price, t))
 
+            closed_trades = aggregate_closed_slices(closed_trades)
             # Ordina dal più recente al più vecchio
             closed_trades.sort(key=lambda x: x.get('raw_time', ''), reverse=True)
             return closed_trades
@@ -207,6 +250,7 @@ class AlpacaExecutionService:
         stop_loss_price: Optional[float] = None,
         order_type: str = "market",
         limit_price: Optional[float] = None,
+        client_order_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         is_limit = str(order_type or "market").strip().lower() == "limit" and limit_price is not None and float(limit_price) > 0
         payload: Dict[str, Any] = {
@@ -214,9 +258,14 @@ class AlpacaExecutionService:
             "qty": qty,
             "side": side.lower(),
             "type": "limit" if is_limit else "market",
-            "time_in_force": "day",
+            # GTC: con "day" stop-loss e take-profit scadono alla chiusura e una posizione rimasta aperta
+            # (es. auto-flatten fallito) passerebbe la notte senza protezione.
+            "time_in_force": "gtc",
             "order_class": "bracket"
         }
+        if client_order_id:
+            # Idempotenza: Alpaca rifiuta un secondo ordine con lo stesso client_order_id.
+            payload["client_order_id"] = str(client_order_id)[:48]
         if is_limit:
             payload["limit_price"] = round(float(limit_price), 2)
         if take_profit_price:
@@ -310,3 +359,35 @@ class AlpacaExecutionService:
         payload = {"stop_price": str(round(new_stop_price, 2))}
         res = self._api_request(f"orders/{order_id}", method="PATCH", payload=payload)
         return res
+
+    def get_open_orders(self) -> Optional[List[Dict[str, Any]]]:
+        """Ordini aperti (inclusi i 'held' delle gambe bracket). None se la lettura fallisce."""
+        res = self._api_request("orders?status=open&limit=500&nested=false")
+        return res if isinstance(res, list) else None
+
+    @staticmethod
+    def stop_prices_by_symbol(open_orders: List[Dict[str, Any]]) -> Dict[str, float]:
+        """Prezzo dello stop attivo per simbolo (gamba stop dei bracket)."""
+        out: Dict[str, float] = {}
+        for o in open_orders or []:
+            if o.get("type") in ("stop", "stop_limit") and o.get("stop_price"):
+                try:
+                    out[str(o.get("symbol"))] = float(o.get("stop_price"))
+                except (TypeError, ValueError):
+                    continue
+        return out
+
+    @staticmethod
+    def pending_entry_symbols(open_orders: List[Dict[str, Any]], position_symbols) -> set:
+        """Simboli con un ordine di ingresso non ancora eseguito (esposizione potenziale)."""
+        held = set(position_symbols or [])
+        out = set()
+        for o in open_orders or []:
+            sym = str(o.get("symbol") or "")
+            if not sym or sym in held:
+                continue
+            if o.get("type") in ("market", "limit") and o.get("status") in (
+                "new", "accepted", "pending_new", "partially_filled", "accepted_for_bidding"
+            ):
+                out.add(sym)
+        return out

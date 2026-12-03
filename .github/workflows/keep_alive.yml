@@ -4,6 +4,9 @@ on:
   schedule:
     # Esegue ogni 10 minuti per impedire lo sleep mode di Render (timeout 15m)
     - cron: '*/10 * * * *'
+    # Senza queste due righe le condizioni dei briefing qui sotto non erano mai vere.
+    - cron: '0 6 * * *'
+    - cron: '0 14 * * *'
   workflow_dispatch:
 
 jobs:
@@ -16,8 +19,8 @@ jobs:
       - name: Trigger 07:00 CET Morning Briefing
         if: github.event.schedule == '0 6 * * *'
         run: |
-          curl -s -X POST "https://market-sentinel-bot.onrender.com/api/trigger-briefing?slot=morning&key=market-sentinel-secret-2026"
+          curl -s -X POST -H "X-Trigger-Key: ${{ secrets.TRIGGER_SECRET }}" "https://market-sentinel-bot.onrender.com/api/trigger-briefing?slot=morning"
       - name: Trigger 15:00 CET Afternoon Briefing
         if: github.event.schedule == '0 14 * * *'
         run: |
-          curl -s -X POST "https://market-sentinel-bot.onrender.com/api/trigger-briefing?slot=afternoon&key=market-sentinel-secret-2026"
+          curl -s -X POST -H "X-Trigger-Key: ${{ secrets.TRIGGER_SECRET }}" "https://market-sentinel-bot.onrender.com/api/trigger-briefing?slot=afternoon"

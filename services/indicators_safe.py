@@ -11,7 +11,10 @@ def wilder_rsi(close: pd.Series, n: int = 14) -> pd.Series:
     avg_gain = gain.ewm(alpha=1.0 / n, adjust=False).mean()
     avg_loss = loss.ewm(alpha=1.0 / n, adjust=False).mean()
     rs = avg_gain / (avg_loss + 1e-12)
-    return 100 - (100 / (1 + rs))
+    rsi = 100 - (100 / (1 + rs))
+    # Mercato piatto (nessun guadagno ne' perdita): RSI neutro 50, non 0 (che sembrava "ipervenduto").
+    flat = (avg_gain <= 1e-12) & (avg_loss <= 1e-12)
+    return rsi.mask(flat, 50.0)
 
 
 def atr_wilder(high: pd.Series, low: pd.Series, close: pd.Series, n: int = 14) -> pd.Series:

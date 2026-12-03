@@ -32,9 +32,10 @@ ENGINE_INTRADAY_MOMENTUM = "INTRADAY_MOMENTUM"
 ENGINE_ORB_BREAKOUT = "ORB_BREAKOUT_15M"
 
 # Version tag of the live rule set, stored with every journal entry and shadow signal so that
-# outcomes can be grouped by rule version (ADX 21 trend routing, Anti-Chase 68/32/2.2 ATR,
+# outcomes can be grouped by rule version (ADX 21 trend routing, Anti-Chase 65/32/2.2 ATR,
 # ORB 15m, Time Machine rev. 2026-11-26, late-session gate 30/90 min).
-STRATEGY_RULESET_VERSION = "2026-11-26.1"
+# 2026-12-03.1: struttura 4H del trend pullback con AND, early BE +0.30%, uscite su SL/TP d'ingresso.
+STRATEGY_RULESET_VERSION = "2026-12-03.1"
 ALL_ENGINES = [
     ENGINE_TREND_PULLBACK,
     ENGINE_LIQUIDITY_SWEEP,
@@ -342,8 +343,10 @@ def engine_trend_pullback_4h1d(
     if last_4h <= 0.0:
         return None
 
-    struct_4h_up = (last_4h > ema50_4h) or (ema20_4h > ema50_4h)
-    struct_4h_down = (last_4h < ema50_4h) or (ema20_4h < ema50_4h)
+    # Struttura 4H confermata da prezzo E medie (con "or" entrambe le direzioni potevano essere vere insieme,
+    # es. prezzo sopra EMA50 ma EMA20 sotto EMA50).
+    struct_4h_up = (last_4h > ema50_4h) and (ema20_4h > ema50_4h)
+    struct_4h_down = (last_4h < ema50_4h) and (ema20_4h < ema50_4h)
 
     c1 = bars_1h["Close"]
     h1 = bars_1h["High"]
@@ -1283,7 +1286,7 @@ def momentum_signal_positions(bars: pd.DataFrame, side: str, adx_min: float = 16
     dist = (c - ema20).abs() / atr.replace(0.0, np.nan)
     if str(side).upper() == "LONG":
         prior_hi = h.shift(1).rolling(4).max()
-        cond = (c > prior_hi) & (c > ema20) & (ema20 > ema50) & (rsi > 52.0) & (rsi <= 68.0)
+        cond = (c > prior_hi) & (c > ema20) & (ema20 > ema50) & (rsi > 52.0) & (rsi <= 65.0)  # = live anti-chase
     else:
         prior_lo = l.shift(1).rolling(4).min()
         cond = (c < prior_lo) & (c < ema20) & (ema20 < ema50) & (rsi < 48.0) & (rsi >= 32.0)

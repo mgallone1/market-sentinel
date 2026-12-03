@@ -5,6 +5,22 @@ from pybit.unified_trading import HTTP
 
 
 import re as _re
+import math as _math
+
+
+class BybitAPIError(RuntimeError):
+    """Errore di lettura dello stato del conto Bybit (posizioni/ordini): il chiamante deve saltare il ciclo."""
+
+
+def floor_to_step(qty: float, step: float) -> str:
+    """Arrotonda la quantita' PER DIFETTO al multiplo di step (mai per eccesso: il rischio non supera quello verificato)."""
+    q = max(0.0, float(qty or 0.0))
+    st = float(step or 0.0)
+    if st <= 0:
+        return str(q)
+    n = _math.floor(q / st + 1e-9)
+    dec = max(0, -int(_math.floor(_math.log10(st)))) if st < 1 else 0
+    return f"{n * st:.{dec}f}"
 
 
 def make_order_link_id(symbol: str, side: str, bar_open_ts) -> str:
@@ -107,9 +123,13 @@ class BybitExecutionService:
     sul conto Demo (Paper Trading) senza rischio di capitale reale.
     """
     def __init__(self):
-        self.api_key = os.getenv("BYBIT_API_KEY", "iOkhd2tFhimfMP9xwC").strip()
-        self.api_secret = os.getenv("BYBIT_API_SECRET", "QAvEzfyiV1lVEhKgAcwPgR3ULIAXWrHloA3m").strip()
+        # Nessuna chiave di default nel codice: vanno solo nelle variabili d'ambiente.
+        self.api_key = os.getenv("BYBIT_API_KEY", "").strip()
+        self.api_secret = os.getenv("BYBIT_API_SECRET", "").strip()
         self.demo = os.getenv("BYBIT_DEMO", "true").lower() in ["true", "1", "yes"]
+        if not self.api_key or not self.api_secret:
+            print("[!] BYBIT_API_KEY / BYBIT_API_SECRET non impostate: solo endpoint pubblici disponibili.")
+        self._instrument_cache: Dict[str, Dict[str, float]] = {}
 
         self.session = HTTP(
             demo=self.demo,
@@ -141,10 +161,17 @@ class BybitExecutionService:
         except Exception as e:
             return {"error": str(e)}
 
-    def get_open_positions(self, symbols: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-        """Restituisce tutte le posizioni aperte (Long e Short) sui futures USDT."""
+    def get_open_positions(self, symbols: Optional[List[str]] = None, strict: bool = False) -> List[Dict[str, Any]]:
+        """Restituisce tutte le posizioni aperte (Long e Short) sui futures USDT.
+
+        strict=True: su errore API solleva BybitAPIError invece di restituire [] (un errore NON deve
+        sembrare "nessuna posizione aperta": porterebbe a ordini doppi e alla perdita dello stato del trail).
+        """
         try:
             res = self.session.get_positions(category="linear", settleCoin="USDT")
+            if not isinstance(res, dict) or res.get("retCode") != 0:
+                msg = res.get("retMsg", "retCode != 0") if isinstance(res, dict) else "risposta non valida"
+                raise BybitAPIError(f"get_positions: {msg}")
             if res.get("retCode") == 0:
                 pos_list = res.get("result", {}).get("list", [])
                 active = []
@@ -180,7 +207,53 @@ class BybitExecutionService:
             return []
         except Exception as e:
             print(f"[!] Errore recupero posizioni Bybit: {e}")
+            if strict:
+                raise e if isinstance(e, BybitAPIError) else BybitAPIError(str(e))
             return []
+
+    def get_pending_entry_symbols(self) -> set:
+        """Simboli con ordini di INGRESSO pendenti (non reduceOnly). Solleva BybitAPIError su errore.
+
+        Un limit non ancora eseguito e' esposizione potenziale: senza contarlo il bot puo' piazzare un
+        secondo limit sullo stesso simbolo alla barra successiva e, se si riempiono entrambi, raddoppiare la size.
+        """
+        try:
+            res = self.session.get_open_orders(category="linear", settleCoin="USDT", limit=50)
+        except Exception as e:
+            raise BybitAPIError(f"get_open_orders: {e}")
+        if not isinstance(res, dict) or res.get("retCode") != 0:
+            raise BybitAPIError(f"get_open_orders: {res.get('retMsg') if isinstance(res, dict) else res}")
+        out = set()
+        for o in (res.get("result", {}) or {}).get("list", []) or []:
+            if o.get("reduceOnly") in (True, "true", "True"):
+                continue
+            if str(o.get("orderStatus", "")) in ("New", "PartiallyFilled", "Untriggered"):
+                if o.get("symbol"):
+                    out.add(str(o.get("symbol")))
+        return out
+
+    def _instrument_lot(self, clean_sym: str) -> Optional[Dict[str, float]]:
+        """qtyStep / minOrderQty dello strumento (cache in memoria). None se non disponibile."""
+        cache = getattr(self, "_instrument_cache", None)
+        if cache is None:
+            cache = self._instrument_cache = {}
+        if clean_sym in cache:
+            return cache[clean_sym]
+        try:
+            res = self.session.get_instruments_info(category="linear", symbol=clean_sym)
+            lst = (res.get("result", {}) or {}).get("list", []) if isinstance(res, dict) else []
+            if lst:
+                lf = lst[0].get("lotSizeFilter", {}) or {}
+                info = {
+                    "qty_step": float(lf.get("qtyStep", 0) or 0),
+                    "min_qty": float(lf.get("minOrderQty", 0) or 0),
+                }
+                if info["qty_step"] > 0:
+                    cache[clean_sym] = info
+                    return info
+        except Exception:
+            pass
+        return None
 
     def get_realtime_tickers(self, symbols: Optional[List[str]] = None) -> Dict[str, Dict[str, Any]]:
         """Recupera le quotazioni live dei contratti USDT perpetual."""
@@ -344,7 +417,15 @@ class BybitExecutionService:
 
         # Calcola qty adattiva per symbol
         raw_qty = notional_usd / ref_price
-        qty_str = format_bybit_qty(raw_qty, clean_sym)
+        lot = self._instrument_lot(clean_sym)
+        if lot:
+            qty_str = floor_to_step(raw_qty, lot["qty_step"])
+            if float(qty_str) < lot["min_qty"] or float(qty_str) <= 0:
+                return {"error": f"qty {raw_qty:.6f} sotto il minimo {lot['min_qty']} per {clean_sym}"}
+        else:
+            qty_str = format_bybit_qty(raw_qty, clean_sym)
+            if float(qty_str) <= 0:
+                return {"error": f"qty nulla per {clean_sym} (notional {notional_usd})"}
 
         # Imposta Leva (1x di default per zero rischio liquidazione)
         try:
@@ -354,8 +435,10 @@ class BybitExecutionService:
                 buyLeverage=str(leverage),
                 sellLeverage=str(leverage)
             )
-        except Exception:
-            pass
+        except Exception as e:
+            # Bybit risponde con errore anche quando la leva e' gia' quella richiesta (retCode 110043): non bloccante.
+            if "110043" not in str(e) and "not modified" not in str(e).lower():
+                print(f"[!] set_leverage {clean_sym} fallito: {e}")
 
         # Calcola TP e SL rispetto al prezzo di riferimento (limit_price se Limit, altrimenti curr_price)
         tp_str = ""
