@@ -22,6 +22,28 @@ from services.supabase_service import SupabaseService
 from services.ensemble_predictor import EnsemblePredictorEngine
 from services.day_trader_service import DayTraderService
 from services.news_sentiment import NewsSentimentService
+import re as _re
+
+CRYPTO_NEWS_NAMES = {
+    "BTC": "Bitcoin", "ETH": "Ethereum", "SOL": "Solana", "XRP": "XRP Ripple", "ADA": "Cardano",
+    "AVAX": "Avalanche AVAX", "LINK": "Chainlink", "DOGE": "Dogecoin", "SUI": "Sui crypto", "NEAR": "NEAR Protocol",
+}
+_NEWS_POS = ("upgrade", "beats", "record", "surge", "bull", "partnership", "all-time high", "breakthrough")
+_NEWS_NEG = ("downgrade", "probe", "investigation", "miss", "lawsuit", "fall", "drop", "warns", "slump")
+
+
+def news_headline_score(title: str) -> float:
+    """Punteggio keyword di una headline (stesse parole e pesi di prima; match a parola intera)."""
+    t = (title or "").lower()
+
+    def _has(words):
+        return any(_re.search(r"\b" + _re.escape(w) + r"(s|es|ed|ped|ing|ping|ish)?\b", t) for w in words)
+
+    if _has(_NEWS_POS):
+        return 0.25
+    if _has(_NEWS_NEG):
+        return -0.35
+    return 0.0
 from services.llm_reasoning import LLMReasoningService, clean_telegram_markdown
 
 logger = logging.getLogger(__name__)
@@ -688,6 +710,46 @@ class ProactiveSentinelService:
             ]
         }
 
+    _PELOSI_TTL_S = 3600.0
+    _NEWS_TTL_S = 900.0
+
+    def _cached_pelosi_reports(self) -> List[Dict[str, Any]]:
+        """PTR Pelosi con cache di 1h: prima si scaricava l'indice a ogni candidato."""
+        now = time.time()
+        cache = getattr(self, "_pelosi_cache", None)
+        if cache and now - cache[0] < self._PELOSI_TTL_S:
+            return cache[1]
+        try:
+            reports = self.day_trader_svc.get_congress_trades(member="pelosi", max_reports=3) or []
+        except Exception as e:
+            logger.warning(f"Sentinel: lettura PTR Pelosi fallita: {e}")
+            reports = cache[1] if cache else []
+        self._pelosi_cache = (now, reports)
+        return reports
+
+    def _cached_asset_news(self, clean_sym: str, raw_symbol: str) -> List[Dict[str, Any]]:
+        """Headline recenti per l'asset (cache 15 min per simbolo)."""
+        now = time.time()
+        cache = getattr(self, "_news_cache", None)
+        if cache is None:
+            cache = self._news_cache = {}
+        hit = cache.get(clean_sym)
+        if hit and now - hit[0] < self._NEWS_TTL_S:
+            return hit[1]
+        is_crypto = raw_symbol.upper().endswith(("USDT", "-USD"))
+        if is_crypto:
+            name = CRYPTO_NEWS_NAMES.get(clean_sym, clean_sym)
+            query = f"{name} crypto when:1d"
+        else:
+            query = f"{clean_sym} stock when:1d"
+        try:
+            items = NewsSentimentService.fetch_google_realtime_news(query=query, max_items=3) or []
+        except Exception as e:
+            logger.warning(f"Sentinel: news per {clean_sym} non disponibili: {e}")
+            items = hit[1] if hit else []
+        cache[clean_sym] = (now, items)
+        return items
+
     def get_asset_fundamental_sentiment(self, symbol: str) -> Dict[str, Any]:
         """
         Valuta il sentiment fondamentale e informativo per un dato asset (Crypto o Wall Street).
@@ -707,36 +769,33 @@ class ProactiveSentinelService:
             "reasons": []
         }
         try:
-            # 1. Verifica trade politici recenti (Nancy Pelosi / Congress)
-            pelosi_reports = self.day_trader_svc.get_congress_trades(member="pelosi", max_reports=3)
-            for rep in pelosi_reports:
-                for tr in rep.get("trades", []):
-                    t_sym = tr.get("ticker", "").upper()
-                    if t_sym == clean_sym or clean_sym in t_sym:
-                        side = tr.get("side", "").upper()
-                        res["has_political_interest"] = True
-                        if "BUY" in side or "PURCHASE" in side:
-                            res["score"] += 0.45
-                            res["reasons"].append(f"Acquisto istituzionale Capitol Hill (Nancy Pelosi PTR)")
-                        elif "SALE" in side or "SELL" in side:
-                            res["score"] -= 0.45
-                            res["reasons"].append(f"Vendita istituzionale Capitol Hill (Nancy Pelosi PTR)")
+            # 1. Trade politici recenti (Nancy Pelosi / Congress). get_congress_trades restituisce le righe
+            #    sotto "transactions" con il campo "type" (Purchase / Sale ...). Prima si leggeva "trades"/"side"
+            #    e il match non avveniva mai. Match esatto sul ticker (niente "SOL" dentro "SOLV").
+            for rep in self._cached_pelosi_reports():
+                for tr in rep.get("transactions", []) or []:
+                    t_sym = str(tr.get("ticker") or "").upper().strip()
+                    if not t_sym or t_sym != clean_sym:
+                        continue
+                    side = str(tr.get("type") or tr.get("side") or "").upper()
+                    res["has_political_interest"] = True
+                    if "PURCHASE" in side or "BUY" in side:
+                        res["score"] += 0.45
+                        res["reasons"].append("Acquisto istituzionale Capitol Hill (Nancy Pelosi PTR)")
+                    elif "SALE" in side or "SELL" in side:
+                        res["score"] -= 0.45
+                        res["reasons"].append("Vendita istituzionale Capitol Hill (Nancy Pelosi PTR)")
 
-            # 2. Verifica breaking news aziendali
-            try:
-                from services.news_sentiment import get_news_sentiment_service
-                news_svc = get_news_sentiment_service()
-                news_items = news_svc.fetch_yahoo_news([clean_sym], max_items_per_ticker=3)
-                for item in news_items:
-                    title = item.get("title", "").lower()
-                    if any(w in title for w in ["upgrade", "beats", "record", "surge", "bull", "partnership", "all-time high", "breakthrough"]):
-                        res["score"] += 0.25
-                        res["reasons"].append("News flow positivo / upgrade")
-                    elif any(w in title for w in ["downgrade", "probe", "investigation", "miss", "lawsuit", "fall", "drop", "warns", "slump"]):
-                        res["score"] -= 0.35
-                        res["reasons"].append("News flow avverso / downgrade")
-            except Exception as e_n:
-                logger.debug(f"Verifica news sentiment per {clean_sym}: {e_n}")
+            # 2. Breaking news sull'asset (Google News RSS, ultime 24h). Prima si importavano funzioni
+            #    inesistenti (ImportError silenziato): le news non contavano mai.
+            for item in self._cached_asset_news(clean_sym, symbol):
+                delta = news_headline_score(item.get("title", ""))
+                if delta > 0:
+                    res["score"] += delta
+                    res["reasons"].append("News flow positivo / upgrade")
+                elif delta < 0:
+                    res["score"] += delta
+                    res["reasons"].append("News flow avverso / downgrade")
 
             # Sintesi sentiment finale
             if res["score"] >= 0.25:

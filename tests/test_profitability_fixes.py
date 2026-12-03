@@ -232,3 +232,40 @@ def test_flat_market_rsi_is_neutral():
     import pandas as pd
     from services.indicators_safe import wilder_rsi
     assert float(wilder_rsi(pd.Series([10.0] * 30)).iloc[-1]) == pytest.approx(50.0)
+
+
+# ---------------------------------------------------------------- Sentinel: news e PTR davvero letti
+
+def _bare_sentinel(reports, news_titles):
+    from services.proactive_sentinel import ProactiveSentinelService
+    svc = ProactiveSentinelService.__new__(ProactiveSentinelService)
+    svc.day_trader_svc = MagicMock()
+    svc.day_trader_svc.get_congress_trades.return_value = reports
+    return svc, [{"title": t} for t in news_titles]
+
+
+def test_sentinel_reads_ptr_transactions_field():
+    reports = [{"transactions": [{"ticker": "NVDA", "type": "Purchase"}, {"ticker": "NVDAX", "type": "Sale"}]}]
+    svc, news = _bare_sentinel(reports, [])
+    with patch("services.proactive_sentinel.NewsSentimentService.fetch_google_realtime_news", return_value=news):
+        res = svc.get_asset_fundamental_sentiment("NVDA")
+    assert res["has_political_interest"] is True
+    assert res["score"] == pytest.approx(0.45)
+    assert res["sentiment"] == "BULLISH"
+
+
+def test_sentinel_negative_crypto_news_is_bearish_and_cached():
+    svc, news = _bare_sentinel([], ["Solana price falls 8% after outage"])
+    with patch("services.proactive_sentinel.NewsSentimentService.fetch_google_realtime_news", return_value=news) as f:
+        r1 = svc.get_asset_fundamental_sentiment("SOLUSDT")
+        r2 = svc.get_asset_fundamental_sentiment("SOLUSDT")
+    assert r1["sentiment"] == "BEARISH" and r2["sentiment"] == "BEARISH"
+    assert f.call_count == 1  # cache: niente chiamata di rete per ogni candidato
+    assert "Solana" in f.call_args.kwargs["query"]
+
+
+def test_sentinel_headline_word_boundaries():
+    from services.proactive_sentinel import news_headline_score
+    assert news_headline_score("Missouri lawmakers meet") == 0.0
+    assert news_headline_score("Ethereum dropped overnight") < 0
+    assert news_headline_score("Bitcoin bullish breakout") > 0
