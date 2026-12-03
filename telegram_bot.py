@@ -3557,6 +3557,7 @@ def _apply_dynamic_ratchet_and_exits(
     time_stop_max_pnl_pct: float = 0.25,
     enable_peak_trail: bool = True,
     enable_time_stop: Optional[bool] = None,
+    close_if_stop_through: bool = True,
 ) -> bool:
     """Gestisce Macro Shield, Ratchet Stop dinamico ATR-adattivo (BE >= 0.25%) e chiusure TP/SL con check rigoroso degli errori."""
     stage_rank = {
@@ -3732,7 +3733,7 @@ def _apply_dynamic_ratchet_and_exits(
         else:
             step_pct = ((current_sl - target_sl) / entry_price) * 100.0
 
-        if target_sl > 0.0 and sl_improved and _stop_through_price(target_sl):
+        if close_if_stop_through and target_sl > 0.0 and sl_improved and _stop_through_price(target_sl):
             # Tra due poll (2 min) il prezzo e' sceso sotto lo stop del trail: l'exchange rifiuterebbe lo stop
             # e la posizione resterebbe col vecchio stop restituendo il profitto. Chiudiamo a mercato.
             return _close_locked_profit(trail_lock_pct, "PEAK_TRAIL_STOP")
