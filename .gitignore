@@ -13,4 +13,6 @@ trader/universe.txt
 *.jpeg
 
 # Segnali intermedi della replica v2 (si rigenerano dalla cache dati)
-reports/live_replica_v2/parts/
+reports/live_replica_v2/*
+!reports/live_replica_v2/results.json
+!reports/live_replica_v2/metagate_folds.json
