@@ -26,3 +26,6 @@ reports/long_tf/*
 reports/direction_reader/*
 !reports/direction_reader/results_train.json
 !reports/direction_reader/results_holdout.json
+
+# day_trader_check: tieni solo risultati sintetici
+reports/day_trader_check/trades_*.json
