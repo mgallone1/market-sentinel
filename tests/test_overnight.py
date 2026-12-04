@@ -62,3 +62,29 @@ def test_evaluate_gates_on_clear_cases():
     assert r["passes_all"]
     r2 = common.evaluate(-good, zero, bench, -good, subs, 0.0001, n_trials=10)
     assert not r2["passes_all"] and not r2["gates"]["1_net_positive"]
+
+
+def test_lab_trend_weights_match_research_weights():
+    from quant.lab.strategies.crypto_trend_daily import trend_weights
+    px = _px()
+    px.columns = ["BTC-USD", "ETH-USD"]
+    for k in (120, 250, 399):
+        a = trend_weights(px.iloc[:k + 1])
+        b = h5.weights(px.iloc[:k + 1], 50).iloc[-1]
+        assert np.allclose(a.values, b.values)
+
+
+def test_lab_strategy_decides_with_fake_data():
+    from quant.lab.strategies.crypto_trend_daily import ALLOC, CryptoTrendDaily
+    px = _px()
+
+    class Fake:
+        def bars(self, source, symbol, interval, lookback_days, now_utc):
+            col = 0 if symbol == "BTC-USD" else 1
+            df = pd.DataFrame({"close": px.iloc[:, col]})
+            df.index = df.index.tz_localize("UTC")
+            return df
+
+    d = CryptoTrendDaily().decide(pd.Timestamp("2021-02-01 00:10", tz="UTC"), Fake())
+    assert len(d.targets) == 2
+    assert all(0 <= t.weight <= ALLOC + 1e-9 for t in d.targets)
