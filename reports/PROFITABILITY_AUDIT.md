@@ -62,6 +62,26 @@ Riferimento: comprare e tenere BTC nello stesso periodo ha reso **+40,7%**.
 - **Bootstrap**: i risultati sono ben lontani dalla soglia. Non serve precisione sui singoli intervalli per
   concludere.
 
+### Esperimenti sulle uscite e sui motori (pre-registrati, 5 prove)
+
+Regole fissate prima di guardare i risultati. Selezione: gen 2024 → giu 2025. Verifica: lug 2025 → nov 2026,
+da aprire solo per la prova che fosse risultata positiva con probabilità ≥ 95% nella selezione.
+
+| Prova | Trade | Rendimento medio | In R | Vittorie | Profit factor | Prob. > 0 |
+|---|---|---|---|---|---|---|
+| base (riferimento) | 10.466 | −0,214% | −0,179 | 48,8% | 0,56 | 0% |
+| senza Macro Shield | 11.468 | −0,211% | −0,172 | 56,2% | 0,60 | 0% |
+| trailing più largo | 8.234 | −0,209% | −0,164 | 36,7% | 0,64 | 0% |
+| senza Macro Shield + trailing largo | 8.698 | −0,209% | −0,162 | 42,3% | 0,68 | 0% |
+| senza Liquidity Sweep | 5.675 | −0,235% | −0,134 | 60,9% | 0,60 | 0% |
+| tutte e tre | 4.256 | −0,262% | −0,141 | 45,9% | 0,65 | 0% |
+
+**Esito: nessuna prova è positiva, quindi il periodo di verifica non è stato aperto.** Cambiare uscite e motori
+sposta di pochissimo il risultato (da −0,21% a −0,26% per trade). Il problema non sta nelle uscite: sta nei
+segnali di ingresso, che non anticipano la direzione del prezzo meglio del caso.
+
+---
+
 ### Prossimo passo tecnico
 Il bot non va attivato su soldi veri con queste regole. Per cambiare il verdetto serve prima un vantaggio
 statistico nei segnali o nella gestione delle uscite. La replica è pronta per testarlo.
