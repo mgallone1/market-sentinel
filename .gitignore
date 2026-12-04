@@ -11,3 +11,6 @@ trader/universe.txt
 *.png
 *.jpg
 *.jpeg
+
+# Segnali intermedi della replica v2 (si rigenerano dalla cache dati)
+reports/live_replica_v2/parts/
