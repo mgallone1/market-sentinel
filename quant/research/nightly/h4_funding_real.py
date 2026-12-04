@@ -51,13 +51,42 @@ TRIALS = {
 RESULTS = OUT / "h4_results.json"
 
 
+def _spot_month_from_daily(symbol: str, m0: pd.Timestamp) -> pd.DataFrame:
+    """Ripiego: mese spot 1h dai file giornalieri di Binance Vision (il mensile esce con qualche giorno di ritardo).
+    Stesso intervallo 1h, timestamp = open time; messo in cache solo se tutti i giorni del mese sono presenti."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from quant.data import binance_vision as bv
+    from quant.data.cache import cache_path, write_cache
+    days = pd.date_range(m0, m0 + pd.offsets.MonthEnd(0), freq="D")
+    urls = [f"{bv.BASE_SPOT}/daily/klines/{symbol}/{INTERVAL}/{symbol}-{INTERVAL}-{d:%Y-%m-%d}.zip" for d in days]
+    with ThreadPoolExecutor(8) as ex:
+        blobs = list(ex.map(bv._fetch, urls))
+    parts = [bv.parse_klines(b) for b in blobs if b]
+    if not parts:
+        return pd.DataFrame()
+    df = pd.concat(parts)
+    df = df[~df.index.duplicated(keep="last")].sort_index()
+    if all(blobs):
+        write_cache(cache_path("binance_spot", symbol, INTERVAL, m0.strftime("%Y-%m")), df)
+    return df
+
+
 def load_data() -> Dict[str, Tuple[pd.DataFrame, pd.DataFrame]]:
     """{sym: (perp 1h con funding_rate, spot 1h)} da Binance Vision (cache in data/cache)."""
     from quant.data import binance_vision as bv
     out = {}
+    months = pd.date_range(pd.Timestamp(START).replace(day=1), END, freq="MS", tz="UTC")
     for s in SYMBOLS:
         perp = bv.get_bars(s, INTERVAL, START, END, market="um")
         spot = bv.get_bars(s, INTERVAL, START, END, market="spot")
+        have = set(spot.index.tz_convert("UTC").to_period("M").astype(str)) if len(spot) else set()
+        extra = [_spot_month_from_daily(s, m0) for m0 in months if m0.strftime("%Y-%m") not in have]
+        extra = [e for e in extra if len(e)]
+        if extra:
+            spot = pd.concat([spot, *extra])
+            spot = spot[~spot.index.duplicated(keep="last")].sort_index()
+            spot = spot.loc[START:END]
         if perp.empty or spot.empty:
             raise RuntimeError(f"dati mancanti per {s}: perp {perp.shape} spot {spot.shape}")
         out[s] = (perp, spot)
@@ -237,7 +266,7 @@ def main() -> None:
                      "benchmark": "BTC spot buy & hold (Binance), stessi giorni",
                      "double_cost": "run_carry rieseguito con taker/maker fee e slippage x2 su entrambe le gambe",
                      "annualization_note": "evaluate usa 252 giorni/anno su serie crypto a 365 giorni "
-                                           "(cagr di evaluate sovrastimato; cagr_calendar e' quello di calendario)",
+                                           "(anni contati come giorni/252: cagr di evaluate sottostimato in modulo; cagr_calendar e' quello di calendario)",
                      "var_sr_trials": var_sr},
            "data_quality": data_quality(data),
            "funding_apr_real": {w: funding_apr(data, *ab) for w, ab in WINDOWS.items()},
