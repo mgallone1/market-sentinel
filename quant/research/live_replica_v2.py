@@ -480,7 +480,8 @@ def simulate_v2(signals: pd.DataFrame, bear_shadows: pd.DataFrame, data: Dict[st
                        "entry_px": p.entry_px, "exit_px": exit_px, "gross_ret": gross, "fees": fees,
                        "funding": p.funding_paid, "net_ret": net, "r": r, "reason": reason, "maker_entry": p.maker,
                        "notional_frac": p.notional / max(equity - pnl, 1e-9),
-                       "hold_h": (t - p.entry_t).total_seconds() / 3600.0, **meta})
+                       "hold_h": (t - p.entry_t).total_seconds() / 3600.0,
+                       "sl_pct": p.sl_pct, "tp_pct": p.tp_pct, **meta})
 
     ctx_of: Dict[str, Tuple[Tuple[str, ...], dict]] = {}
 
