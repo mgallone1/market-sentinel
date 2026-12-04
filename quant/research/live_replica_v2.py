@@ -488,6 +488,10 @@ def simulate_v2(signals: pd.DataFrame, bear_shadows: pd.DataFrame, data: Dict[st
         rejections[reason] = rejections.get(reason, 0) + 1
 
     for t in timeline:
+        # Punto di equity a mezzanotte: va prima di qualsiasi `continue` del ciclo,
+        # altrimenti i giorni in cui il ciclo salta il resto vengono persi.
+        if t.hour == 0 and t.minute == 0:
+            eq_curve.append((t, equity))
         t_ns = t.value
         if day != t.date():
             day, day_start_eq, day_realized = t.date(), equity, 0.0
@@ -666,9 +670,6 @@ def simulate_v2(signals: pd.DataFrame, bear_shadows: pd.DataFrame, data: Dict[st
                                           "entry_sl_pct": s["sl_pct"], "entry_tp_pct": s["tp_pct"]}
                 open_pos[sym] = p
                 ctx_of[sym] = (ctx, meta)
-        if t.hour == 0 and t.minute == 0:
-            eq_curve.append((t, equity))
-
     for sym, p in list(open_pos.items()):
         _finish(p, float(arr[sym][4][-1]), timeline[-1], "END_OF_DATA", *ctx_of[sym])
     eq_curve.append((timeline[-1], equity))
