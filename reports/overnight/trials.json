@@ -38,5 +38,68 @@
   "time": "2026-12-04T22:06:00.953537+00:00",
   "passes_all": false,
   "gates": null
+ },
+ {
+  "trial": "H5_crypto_trend_sma50",
+  "stage": "selection",
+  "time": "2026-12-04T22:06:49.309740+00:00",
+  "passes_all": true,
+  "gates": {
+   "1_net_positive": true
+  }
+ },
+ {
+  "trial": "H5_crypto_trend_sma50",
+  "stage": "holdout",
+  "time": "2026-12-04T22:06:49.544935+00:00",
+  "passes_all": false,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": true,
+   "2b_dsr_ge_95": true,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": false,
+   "4a_subperiods_2of3": true,
+   "4b_double_cost_positive": true
+  }
+ },
+ {
+  "trial": "H5_crypto_trend_sma200",
+  "stage": "selection",
+  "time": "2026-12-04T22:06:49.552821+00:00",
+  "passes_all": true,
+  "gates": {
+   "1_net_positive": true
+  }
+ },
+ {
+  "trial": "H5_crypto_trend_sma200",
+  "stage": "holdout",
+  "time": "2026-12-04T22:06:49.771935+00:00",
+  "passes_all": false,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": true,
+   "2b_dsr_ge_95": false,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": false,
+   "4a_subperiods_2of3": true,
+   "4b_double_cost_positive": true
+  }
+ },
+ {
+  "trial": "H5_confirm_sma50_other_coins",
+  "stage": "holdout",
+  "time": "2026-12-04T22:07:27.190687+00:00",
+  "passes_all": true,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": true,
+   "2b_dsr_ge_95": false,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": false,
+   "4a_subperiods_2of3": true,
+   "4b_double_cost_positive": true
+  }
  }
 ]
