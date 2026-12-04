@@ -82,6 +82,28 @@ segnali di ingresso, che non anticipano la direzione del prezzo meglio del caso.
 
 ---
 
+### Segnali su timeframe lunghi (pre-registrati, 4 prove)
+
+Stesso metodo: regole fissate prima, selezione gen 2024 → giu 2025, verifica aperta solo per le prove positive con
+probabilità ≥ 95%. Codice: `quant/research/long_tf_experiments.py`. Costi: commissioni, slippage e funding stimato.
+Nello stesso periodo comprare e tenere BTC ha reso **+142%**.
+
+| Prova | Trade | Rendimento medio netto | Lordo | In R | Vittorie | Profit factor | Prob. > 0 |
+|---|---|---|---|---|---|---|---|
+| Trend 4h, 10 coin (breakout 20 barre) | 704 | +0,050% | +0,232% | +0,088 | 33% | 1,02 | 53% |
+| Trend 1d, 10 coin (breakout 20 giorni) | 127 | −1,070% | −0,156% | −0,009 | 28% | 0,87 | 40% |
+| Momentum 7 giorni, BTC+ETH | 199 | −0,213% | −0,031% | −0,005 | 32% | 0,91 | 41% |
+| Trend 1d, solo BTC+ETH | 33 | −0,058% | +0,572% | +0,140 | 36% | 0,99 | 65% |
+
+**Esito: nessuna prova passa la selezione, la verifica non è stata aperta.** Il trend a 4h è l'unico leggermente
+positivo (+0,05% per trade), ma con probabilità del 53%, cioè indistinguibile dal caso, e con un profit factor di 1,02.
+Il trend a 4h con breakout lungo era indicato come candidato in `docs/LAB.md` (+0,46% per trade): questo test
+indipendente su dati Bybit **non lo conferma**. Le prove giornaliere hanno pochissimi trade (33–127): anche un buon
+risultato non sarebbe stato dimostrabile. Il funding stimato pesa molto sulle posizioni long tenute per settimane
+(la differenza fra lordo e netto della prova 2).
+
+---
+
 ### Prossimo passo tecnico
 Il bot non va attivato su soldi veri con queste regole. Per cambiare il verdetto serve prima un vantaggio
 statistico nei segnali o nella gestione delle uscite. La replica è pronta per testarlo.
