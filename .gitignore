@@ -16,3 +16,8 @@ trader/universe.txt
 reports/live_replica_v2/*
 !reports/live_replica_v2/results.json
 !reports/live_replica_v2/metagate_folds.json
+
+# Esperimenti timeframe lunghi: restano tracciati solo i risultati
+reports/long_tf/*
+!reports/long_tf/results_train.json
+!reports/long_tf/results_holdout.json
