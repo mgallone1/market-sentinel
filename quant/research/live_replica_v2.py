@@ -3,8 +3,9 @@
 Estende `quant/research/live_replica.py` (v1). Le funzioni di produzione chiamate sono le stesse; cambia cio' che
 v1 approssimava:
 
-- dati: barre 1m costruite dai trade pubblici Bybit (`quant/data/bybit_public.py`), 15m/1h/4h ricampionate da
-  queste; funding: eventi Binance (l'API funding Bybit e' geo-bloccata, differenze trascurabili);
+- dati: SOLO Bybit. Barre 1m costruite dai trade pubblici Bybit (`quant/data/bybit_public.py`), 15m/1h/4h
+  ricampionate da queste; funding stimato con la formula Bybit dal premium perp/spot Bybit al minuto
+  (`bybit_public.estimate_funding`: l'API storica Bybit e' geo-bloccata e gli archivi non hanno il funding USDT);
 - poll del bot ogni 2 minuti (minuti pari, come il CronTrigger */2): a ogni poll si rivalutano i motori sulle ultime
   barre 15m chiuse con CVD e OBI di quell'istante; le uscite del bot girano a ogni poll, SL/TP dell'exchange dentro
   la barra 1m;
@@ -41,7 +42,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from quant.data import binance_vision, bybit_public
+from quant.data import bybit_public
 from quant.research.live_replica import (
     H1, H4, M15, MAKER, ROME, SLIP, STOP_SLIP, SYMBOLS, TAKER, Pos, _bot_module, _resample, _title,
     bootstrap, btc_bias_by_hour, by_group, summarize,
@@ -72,8 +73,10 @@ def load_symbol_bybit(sym: str, start: str, end: str) -> Tuple[pd.DataFrame, pd.
     if m1.empty:
         raise RuntimeError(f"nessun dato Bybit per {sym}: lancia prima `python -m quant.data.bybit_public trades`")
     d15 = bybit_public.resample_bars(m1, "15min")
-    fb = binance_vision.get_bars(sym, "15m", start, end)
-    fund = fb["funding_rate"].dropna()
+    spot = bybit_public.load("spot", sym, start, end)
+    if spot.empty:
+        raise RuntimeError(f"nessuno spot Bybit per {sym}: lancia prima `python -m quant.data.bybit_public spot`")
+    fund = bybit_public.estimate_funding(m1["close"], spot["spot_close"])
     d15["funding_rate"] = fund.reindex(d15.index)
     m1 = m1.copy()
     m1["funding_rate"] = fund.reindex(m1.index)

@@ -33,6 +33,7 @@ import pandas as pd
 log = logging.getLogger(__name__)
 
 TRADES_URL = "https://public.bybit.com/trading/{sym}/{sym}{day}.csv.gz"
+SPOT_URL = "https://public.bybit.com/spot/{sym}/{sym}_{day}.csv.gz"
 OB_URLS = (
     "https://quote-saver.bycsi.com/orderbook/linear/{sym}/{day}_{sym}_ob500.data.zip",
     "https://quote-saver.bycsi.com/orderbook/linear/{sym}/{day}_{sym}_ob200.data.zip",  # file recenti
@@ -40,6 +41,7 @@ OB_URLS = (
 CACHE = Path(__file__).resolve().parents[2] / "data" / "cache"
 TRADES_CACHE = CACHE / "bybit_trades_1m"
 OB_CACHE = CACHE / "bybit_ob15_1m"
+SPOT_CACHE = CACHE / "bybit_spot_1m"
 TMP_DIR = Path(os.environ.get("BYBIT_TMP_DIR", tempfile.gettempdir()))
 CVD_WINDOW = 50
 OB_LEVELS = 15
@@ -134,6 +136,60 @@ def _trades_day(sym: str, day: str) -> str:
         tmp.unlink(missing_ok=True)
 
 
+# ----------------------------------------------------------------------------------------------- spot (per il funding)
+
+def _spot_day(sym: str, day: str) -> str:
+    if _cache_file(SPOT_CACHE, sym, day).exists():
+        return "cached"
+    tmp = TMP_DIR / f"bybit_spot_{sym}_{day}.csv.gz"
+    try:
+        if not _download(SPOT_URL.format(sym=sym, day=day), tmp):
+            _write_day(SPOT_CACHE, sym, day, pd.DataFrame())
+            return "missing"
+        df = pd.read_csv(tmp, usecols=["timestamp", "price"], dtype={"timestamp": "int64", "price": "float64"})
+        ts = df["timestamp"].to_numpy()
+        ts = ts / 1000.0 if ts.max() > 1e11 else ts.astype(float)  # ms -> s
+        m = pd.Series(df["price"].to_numpy(), index=np.floor(ts / 60.0).astype(np.int64)).groupby(level=0).last()
+        m0 = int(pd.Timestamp(day, tz="UTC").value // 60_000_000_000)
+        m = m.reindex(np.arange(m0, m0 + 1440, dtype=np.int64)).ffill()
+        out = pd.DataFrame({"spot_close": m.to_numpy()},
+                           index=pd.to_datetime(m.index.to_numpy() * 60, unit="s", utc=True).as_unit("ns"))
+        out.index.name = "ts"
+        _write_day(SPOT_CACHE, sym, day, out.dropna())
+        return "ok"
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def estimate_funding(perp_close: pd.Series, spot_close: pd.Series, interest: float = 0.0001,
+                     clamp: float = 0.0005, cap: float = 0.0075, hours: int = 8) -> pd.Series:
+    """Funding Bybit stimato con la formula ufficiale, da prezzi Bybit perp e spot al minuto.
+
+    F = P + clamp(I - P, -0.05%, +0.05%), P = media pesata linearmente (pesi 1..n) del premium index al minuto
+    nelle `hours` ore precedenti il settlement (00/08/16 UTC). Il premium index Bybit usa impact bid/ask e un
+    indice multi-exchange: qui premium = (perp - spot Bybit) / spot Bybit. Stima, non il dato ufficiale
+    (l'API storica Bybit e' geo-bloccata e gli archivi pubblici non contengono il funding USDT).
+    Indice = istante del settlement, valore = tasso (frazione) pagato dai long se positivo.
+    """
+    j = pd.concat([perp_close.rename("p"), spot_close.rename("s")], axis=1).dropna()
+    prem = (j["p"] - j["s"]) / j["s"]
+    if prem.empty:
+        return pd.Series(dtype=float)
+    first = prem.index[0].ceil(f"{hours}h")
+    settle = pd.date_range(first, prem.index[-1], freq=f"{hours}h", tz="UTC")
+    vals, idx = [], []
+    for T in settle:
+        w = prem.loc[(prem.index >= T - pd.Timedelta(hours=hours)) & (prem.index < T)]
+        if len(w) < 60 * hours * 0.5:
+            continue
+        wt = np.arange(1, len(w) + 1, dtype=float)
+        P = float(np.dot(w.to_numpy(), wt) / wt.sum())
+        F = P + float(np.clip(interest - P, -clamp, clamp))
+        vals.append(float(np.clip(F, -cap, cap)))
+        idx.append(T)
+    return pd.Series(vals, index=pd.DatetimeIndex(idx).as_unit("ns"), name="funding_rate")
+
+
 # ----------------------------------------------------------------------------------------------- order book
 
 def replay_orderbook_minutes(lines, levels: int = OB_LEVELS) -> pd.DataFrame:
@@ -223,6 +279,9 @@ def _ob_day(sym: str, day: str) -> str:
 
 # ----------------------------------------------------------------------------------------------- API
 
+_ROOTS = {"trades": TRADES_CACHE, "ob": OB_CACHE, "spot": SPOT_CACHE}
+
+
 def _days(start, end, every: int = 1) -> list[str]:
     days = pd.date_range(pd.Timestamp(start).normalize(), pd.Timestamp(end).normalize(), freq="D")
     return [d.strftime("%Y-%m-%d") for d in days[::max(1, int(every))]]
@@ -231,7 +290,8 @@ def _days(start, end, every: int = 1) -> list[str]:
 def _job(args):
     kind, sym, day = args
     try:
-        return kind, sym, day, (_trades_day if kind == "trades" else _ob_day)(sym, day)
+        fn = {"trades": _trades_day, "ob": _ob_day, "spot": _spot_day}[kind]
+        return kind, sym, day, fn(sym, day)
     except Exception as e:  # noqa: BLE001  (rete: si riprova al prossimo lancio)
         return kind, sym, day, f"error: {e}"
 
@@ -239,7 +299,7 @@ def _job(args):
 def download(kind: str, symbols, start, end, workers: int = 4, progress_every: int = 50, every: int = 1) -> dict:
     """Scarica e riduce in cache i giorni mancanti (uno ogni `every`). Ritorna il conteggio degli esiti."""
     jobs = [(kind, s, d) for d in _days(start, end, every) for s in symbols
-            if not _cache_file(TRADES_CACHE if kind == "trades" else OB_CACHE, s, d).exists()]
+            if not _cache_file(_ROOTS[kind], s, d).exists()]
     counts: dict[str, int] = {}
     with ProcessPoolExecutor(max_workers=workers) as ex:
         for i, (_, sym, day, status) in enumerate(ex.map(_job, jobs), 1):
@@ -254,14 +314,14 @@ def download(kind: str, symbols, start, end, workers: int = 4, progress_every: i
 
 def available_days(kind: str, symbol: str) -> list[str]:
     """Giorni in cache con dati (esclusi i marcatori di giorno mancante)."""
-    root = (TRADES_CACHE if kind == "trades" else OB_CACHE) / symbol
+    root = _ROOTS[kind] / symbol
     if not root.exists():
         return []
     return sorted(p.name[:10] for p in root.glob("*.pkl.gz") if p.stat().st_size > 200)
 
 
 def load(kind: str, symbol: str, start, end) -> pd.DataFrame:
-    root = TRADES_CACHE if kind == "trades" else OB_CACHE
+    root = _ROOTS[kind]
     parts = []
     for d in _days(start, end):
         df = _read_day(root, symbol, d)
@@ -285,7 +345,7 @@ if __name__ == "__main__":
     import argparse
 
     ap = argparse.ArgumentParser(description="Scarica dati pubblici Bybit (trade -> 1m+CVD50, order book -> OBI15)")
-    ap.add_argument("kind", choices=["trades", "ob"])
+    ap.add_argument("kind", choices=["trades", "ob", "spot"])
     ap.add_argument("--symbols", default="BTCUSDT,ETHUSDT,SOLUSDT,LINKUSDT,AVAXUSDT,XRPUSDT,ADAUSDT,SUIUSDT,NEARUSDT,DOGEUSDT")
     ap.add_argument("--start", required=True)
     ap.add_argument("--end", required=True)

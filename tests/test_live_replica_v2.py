@@ -96,3 +96,16 @@ def test_bybit_index_is_nanoseconds():
     day = pd.Timestamp("2024-01-15", tz="UTC")
     b = trades_to_minutes(np.array([day.timestamp() + 1.0]), np.array([True]), np.array([1.0]), np.array([10.0]), day)
     assert b.index.asi8[0] == day.value
+
+
+def test_estimate_funding_bybit_formula():
+    from quant.data.bybit_public import estimate_funding
+    idx = pd.date_range("2024-01-01", periods=60 * 24, freq="1min", tz="UTC")
+    spot = pd.Series(100.0, index=idx)
+    # premium costante +0.03%: F = P + clamp(0.01% - P, +-0.05%) = 0.01% (interesse)
+    f = estimate_funding(pd.Series(100.03, index=idx), spot)
+    assert list(f.index.hour) == [8, 16]
+    assert f.iloc[0] == pytest.approx(0.0001)
+    # premium +0.20%: clamp a -0.05% -> F = 0.15%
+    f2 = estimate_funding(pd.Series(100.2, index=idx), spot)
+    assert f2.iloc[0] == pytest.approx(0.0015)
