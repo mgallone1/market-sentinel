@@ -104,6 +104,32 @@ risultato non sarebbe stato dimostrabile. Il funding stimato pesa molto sulle po
 
 ---
 
+### Lettore di direzione: LONG, SHORT o niente (pre-registrato, 1 prova)
+
+Un modello legge ogni setup del bot e sceglie la direzione, usando prezzo (barre 15m), ciclo Hurst/Migliorino
+(distanza dal FLD, tempo, vincolo), esito del Time Machine e contesto BTC. Addestrato su finestre mobili (240 giorni di
+addestramento, 60 di test, 2 di embargo) e valutato solo su dati successivi all'addestramento. Codice:
+`quant/research/direction_reader.py`. 82.915 setup, 24.415 fuori campione nel periodo di selezione (gen 2024 → giu 2025).
+Notizie e onde di Elliott non sono incluse: non esiste uno storico riproducibile.
+
+| Decisione (stessi setup, stessi costi) | Trade | Rendimento medio netto | Vittorie | Prob. > 0 |
+|---|---|---|---|---|
+| **Modello** (entra solo se previsto ≥ +0,10%) | 2.943 | −0,109% | 36% | 0,5% |
+| Modello senza soglia | 5.248 | −0,131% | 35% | 0% |
+| Direzione originale del bot | 5.248 | −0,158% | 35% | 0% |
+| Direzione sempre opposta | 5.248 | −0,178% | 35% | 0% |
+| Direzione casuale | 5.248 | −0,121% | 36% | 0% |
+
+Il segno della previsione (long meglio di short o viceversa) coincide con quello reale nel **50,2%** dei casi.
+
+**Esito: il modello non supera la selezione, la verifica non è stata aperta.** Con ciclo, Monte Carlo e contesto di mercato
+la direzione non è prevedibile meglio che a caso. Quasi tutto il rendimento negativo è il costo di operare:
+direzione originale (−0,158%) e direzione opposta (−0,178%) perdono quasi lo stesso, quindi il bot non sbaglia la direzione
+in modo sistematico, semplicemente dopo questi setup il prezzo va in un verso o nell'altro con uguale probabilità e
+commissioni più slippage (circa 0,16% per trade a mercato) fanno il resto. Invertire i trade non risolve nulla.
+
+---
+
 ### Prossimo passo tecnico
 Il bot non va attivato su soldi veri con queste regole. Per cambiare il verdetto serve prima un vantaggio
 statistico nei segnali o nella gestione delle uscite. La replica è pronta per testarlo.
