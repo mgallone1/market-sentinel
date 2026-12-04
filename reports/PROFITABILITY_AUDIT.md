@@ -12,6 +12,62 @@ la causa è l'assenza di un vantaggio statistico (edge) nei segnali e nella stru
 
 ---
 
+## Aggiornamento: replica con dati Bybit e tutti i filtri attivati
+
+Questa sezione sostituisce i numeri Binance della replica precedente. Il calcolo usa solo dati Bybit, stesso
+periodo (gen 2024 → nov 2026, 10 perpetual). I file sono in `reports/live_replica_v2/`
+(riepilogo: `results.json`; i file intermedi restano fuori da git).
+
+**Verdetto: NO-GO confermato.** Con dati Bybit e tutti i filtri attivi il bot perde, e nessuna variante supera
+la soglia di profitto. Il MetaGate **non viene attivato**: non soddisfa il criterio pre-registrato.
+
+### Cosa è stato aggiunto alla replica
+- **CVD esatto** (ultimi 50 trade Bybit al momento del poll, come il live).
+- **Order book reale** (top 15 livelli, OBI come il live). Disponibile solo per giugno–nov 2026, un giorno su due.
+- **Time Machine** (stessa funzione del bot, 1200 replay, orizzonte 24 barre da 15 minuti).
+- **Allocatore** che impara solo da dati già noti al momento della decisione (point-in-time).
+- **MetaGate** addestrato a finestre scorrevoli: 240 giorni di training, 60 di test, 2 giorni di embargo. Ogni
+  decisione usa solo il passato.
+- **Poll del bot ogni 2 minuti** invece di 5.
+
+### Risultati (netti di commissioni e funding)
+| Variante | Trade | Rendimento medio per trade | In R | Profit factor | Prob. rendimento > 0 | Ritorno mediano a 12 mesi |
+|---|---|---|---|---|---|---|
+| base | 19.178 | −0,184% | −0,160 R | 0,60 | 0% | −70% |
+| obi_cvd (order book reale) | 23.329 | −0,182% | −0,169 R | 0,60 | 0% | −77% |
+| tm (Time Machine) | 22.408 | −0,176% | −0,163 R | 0,61 | 0% | −74% |
+| alloc (allocatore) | 19.011 | −0,169% | −0,154 R | 0,63 | 0% | −67% |
+| **full (tutti i filtri + MetaGate)** | 7.442 | −0,217% | −0,159 R | 0,59 | 0% | −43% |
+
+Riferimento: comprare e tenere BTC nello stesso periodo ha reso **+40,7%**.
+
+### Cosa dicono i numeri
+- Ogni filtro **migliora poco** il risultato in percentuale, ma **nessuno cambia il segno**. Il bot perde anche
+  prima delle commissioni (rendimento lordo −0,10% per trade).
+- Il **MetaGate** riduce i trade da ~19.000 a ~7.400 e riduce la perdita totale (−74% contro −97%), ma il
+  rendimento medio per trade **peggiora** (−0,217% contro −0,184%). Non aggiunge un vantaggio reale: taglia solo
+  l'esposizione. Nel test a finestre, la quota di segnali accettati varia molto da una finestra all'altra
+  (da 0% a 59%), a segno che il modello non riconosce un pattern stabile.
+- Il **criterio pre-registrato** per attivare il MetaGate in live (rendimento netto positivo con probabilità ≥ 95%
+  e DSR > 0,95) **non è soddisfatto**: la probabilità è 0%. Il MetaGate resta spento. `QUANT_META_GATE_PATH` non va
+  impostata.
+
+### Limiti di questa replica
+- **Notizie storiche**: non esiste un archivio storico di notizie. Il controllo Pelosi/SEC del bot non ha potuto
+  scaricare dati dal container (siti bloccati), quindi nella replica **non è stato applicato in modo affidabile**.
+  Questo è un limite della simulazione, non una verifica del bot: il componente news resta da valutare.
+- **Funding**: l'archivio storico Bybit non è raggiungibile dal container. Il funding è **stimato** con la formula
+  Bybit a partire dal premio perpetual/spot. È una stima, non un dato reale.
+- **Order book**: reale solo da giugno 2026. Il periodo precedente usa il proxy (CVD dai volumi, OBI neutro).
+- **Bootstrap**: i risultati sono ben lontani dalla soglia. Non serve precisione sui singoli intervalli per
+  concludere.
+
+### Prossimo passo tecnico
+Il bot non va attivato su soldi veri con queste regole. Per cambiare il verdetto serve prima un vantaggio
+statistico nei segnali o nella gestione delle uscite. La replica è pronta per testarlo.
+
+---
+
 ## 1. Bug trovati e corretti
 
 Tutti i fix hanno un test in `tests/test_profitability_fixes.py` (18 test). La suite completa ha 478 test, tutti verdi.

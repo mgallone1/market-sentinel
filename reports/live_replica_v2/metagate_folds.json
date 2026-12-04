@@ -1,0 +1,132 @@
+{
+ "kind": "hgb",
+ "first_test": "2024-08-28 00:00:00+00:00",
+ "folds": [
+  {
+   "test_start": "2024-08-28 00:00:00+00:00",
+   "n_train": 4367,
+   "pstar": 0.624554822185957,
+   "base_rate": 0.4863750858713075,
+   "degenerate": false,
+   "n_test_signals": 41245,
+   "allow_rate": 0.18441023154321737
+  },
+  {
+   "test_start": "2024-10-27 00:00:00+00:00",
+   "n_train": 4492,
+   "pstar": 0.6304762190893268,
+   "base_rate": 0.5022261798753339,
+   "degenerate": false,
+   "n_test_signals": 36151,
+   "allow_rate": 0.39105418937235487
+  },
+  {
+   "test_start": "2024-12-26 00:00:00+00:00",
+   "n_train": 4594,
+   "pstar": 0.6173966252863604,
+   "base_rate": 0.5047888550282977,
+   "degenerate": false,
+   "n_test_signals": 33541,
+   "allow_rate": 0.5842998121701798
+  },
+  {
+   "test_start": "2025-02-24 00:00:00+00:00",
+   "n_train": 4617,
+   "pstar": 0.6276114079992733,
+   "base_rate": 0.5094217024041585,
+   "degenerate": false,
+   "n_test_signals": 37605,
+   "allow_rate": 0.5909586491158091
+  },
+  {
+   "test_start": "2025-04-25 00:00:00+00:00",
+   "n_train": 4733,
+   "pstar": 0.6355048978195879,
+   "base_rate": 0.5007394886963871,
+   "degenerate": false,
+   "n_test_signals": 39997,
+   "allow_rate": 0.1525364402330175
+  },
+  {
+   "test_start": "2025-06-24 00:00:00+00:00",
+   "n_train": 4599,
+   "pstar": 0.6294418767857882,
+   "base_rate": 0.5001087192868015,
+   "degenerate": false,
+   "n_test_signals": 41130,
+   "allow_rate": 0.162679309506443
+  },
+  {
+   "test_start": "2025-08-23 00:00:00+00:00",
+   "n_train": 4406,
+   "pstar": 0.6435904951997843,
+   "base_rate": 0.5097594189741262,
+   "degenerate": false,
+   "n_test_signals": 39094,
+   "allow_rate": 0.0038369059190668645
+  },
+  {
+   "test_start": "2025-10-22 00:00:00+00:00",
+   "n_train": 4226,
+   "pstar": 0.6386557677558632,
+   "base_rate": 0.5170373876005679,
+   "degenerate": false,
+   "n_test_signals": 37568,
+   "allow_rate": 0.0
+  },
+  {
+   "test_start": "2025-12-21 00:00:00+00:00",
+   "n_train": 4121,
+   "pstar": 0.6315872979074215,
+   "base_rate": 0.5309390924532881,
+   "degenerate": false,
+   "n_test_signals": 31438,
+   "allow_rate": 0.35950124053692983
+  },
+  {
+   "test_start": "2026-02-19 00:00:00+00:00",
+   "n_train": 3980,
+   "pstar": 0.6338524569934637,
+   "base_rate": 0.5394472361809045,
+   "degenerate": false,
+   "n_test_signals": 36195,
+   "allow_rate": 0.20425473131648017
+  },
+  {
+   "test_start": "2026-04-20 00:00:00+00:00",
+   "n_train": 3686,
+   "pstar": 0.6315599259728365,
+   "base_rate": 0.5477482365708085,
+   "degenerate": false,
+   "n_test_signals": 35029,
+   "allow_rate": 0.19192668931456794
+  },
+  {
+   "test_start": "2026-06-19 00:00:00+00:00",
+   "n_train": 3756,
+   "pstar": 0.6272832614529619,
+   "base_rate": 0.5396698615548455,
+   "degenerate": false,
+   "n_test_signals": 36718,
+   "allow_rate": 0.0485592897216624
+  },
+  {
+   "test_start": "2026-08-18 00:00:00+00:00",
+   "n_train": 3722,
+   "pstar": 0.6110241961228137,
+   "base_rate": 0.5185384202041913,
+   "degenerate": false,
+   "n_test_signals": 36754,
+   "allow_rate": 0.2050661152527616
+  },
+  {
+   "test_start": "2026-10-17 00:00:00+00:00",
+   "n_train": 4001,
+   "pstar": 0.6073277428719508,
+   "base_rate": 0.5046238440389903,
+   "degenerate": false,
+   "n_test_signals": 25448,
+   "allow_rate": 0.2743241119144923
+  }
+ ]
+}
