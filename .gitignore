@@ -21,3 +21,8 @@ reports/live_replica_v2/*
 reports/long_tf/*
 !reports/long_tf/results_train.json
 !reports/long_tf/results_holdout.json
+
+# Lettore di direzione: restano tracciati solo i risultati
+reports/direction_reader/*
+!reports/direction_reader/results_train.json
+!reports/direction_reader/results_holdout.json
