@@ -34,7 +34,7 @@ import argparse
 import json
 import math
 import os
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -257,10 +257,22 @@ def build_signals(start: str, end: str, symbols: List[str], workers: int) -> Non
     bias_df = btc_bias_by_hour(btc15)
     eval_start = pd.Timestamp(start, tz="UTC")
     OUT.mkdir(parents=True, exist_ok=True)
+    parts_dir = OUT / "parts"
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    # Ogni simbolo viene salvato appena pronto: se il job si interrompe, alla ripartenza
+    # riprende dai simboli mancanti invece di ricalcolare tutto.
+    todo = [s for s in symbols if not (parts_dir / f"{s}.pkl.gz").exists()]
+    print(f"simboli da calcolare: {todo} (già pronti: {len(symbols) - len(todo)})", flush=True)
     with ProcessPoolExecutor(max_workers=workers) as ex:
-        parts = list(ex.map(_signals_symbol, [(s, warm, end, bias_df, eval_start) for s in symbols]))
-    sig = pd.concat([p[0] for p in parts if len(p[0])], ignore_index=True)
-    sh = pd.concat([p[1] for p in parts if len(p[1])], ignore_index=True) if any(len(p[1]) for p in parts) else pd.DataFrame()
+        futs = {ex.submit(_signals_symbol, (s, warm, end, bias_df, eval_start)): s for s in todo}
+        for fut in as_completed(futs):
+            s = futs[fut]
+            sig_s, sh_s = fut.result()
+            pd.to_pickle({"signals": sig_s, "shadows": sh_s}, parts_dir / f"{s}.pkl.gz", compression="gzip")
+            print(f"pronto {s}: {len(sig_s)} segnali, {len(sh_s)} shadow", flush=True)
+    parts = [pd.read_pickle(parts_dir / f"{s}.pkl.gz", compression="gzip") for s in symbols]
+    sig = pd.concat([p["signals"] for p in parts if len(p["signals"])], ignore_index=True)
+    sh = pd.concat([p["shadows"] for p in parts if len(p["shadows"])], ignore_index=True) if any(len(p["shadows"]) for p in parts) else pd.DataFrame()
     sig.to_pickle(OUT / "signals.pkl.gz", compression="gzip")
     sh.to_pickle(OUT / "bear_shadows.pkl.gz", compression="gzip")
     bias_df.to_pickle(OUT / "btc_bias.pkl.gz", compression="gzip")
