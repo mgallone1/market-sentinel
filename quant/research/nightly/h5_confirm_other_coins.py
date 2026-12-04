@@ -10,8 +10,8 @@ import json
 
 import pandas as pd
 
-from quant.research.overnight import h5_crypto_trend as h5
-from quant.research.overnight.common import OUT, evaluate, holdout_already_opened, log_trial, yahoo_close
+from quant.research.nightly import h5_crypto_trend as h5
+from quant.research.nightly.common import OUT, evaluate, holdout_already_opened, log_trial, yahoo_close
 
 COINS = ["LTC-USD", "XRP-USD", "ADA-USD", "DOGE-USD", "BNB-USD", "LINK-USD", "BCH-USD", "XLM-USD"]
 NAME = "H5_confirm_sma50_other_coins"

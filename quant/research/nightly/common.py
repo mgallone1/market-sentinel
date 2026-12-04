@@ -20,7 +20,7 @@ from quant.validation import deflated_sharpe_ratio
 
 ROOT = Path(__file__).resolve().parents[3]
 CACHE = ROOT / "data" / "cache" / "yahoo_1d"
-OUT = ROOT / "reports" / "overnight"
+OUT = ROOT / "reports" / "nightly"
 N_TRIALS = 118          # ~110 prove gia' nel repo + 8 di questa notte
 P_MIN, DSR_MIN, MAXDD = 0.95, 0.95, -0.25
 

@@ -5,7 +5,7 @@ Per ogni moneta, a ogni chiusura giornaliera (00:00 UTC): se close > SMA(N) -> p
 altrimenti 0. Portafoglio = media delle monete disponibili. Liquidita' a rendimento 0 (stablecoin, prudente).
 Costi spot Bybit/Binance taker 10 bps + 3 bps slippage = 13 bps per lato sul turnover (doppi 26).
 Benchmark: buy & hold equal-weight delle stesse monete. Sotto-periodi holdout: 2020-2021, 2022-2023, 2024-oggi.
-Uso: python -m quant.research.overnight.h5_crypto_trend
+Uso: python -m quant.research.nightly.h5_crypto_trend
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from quant.research.overnight.common import OUT, evaluate, holdout_already_opened, log_trial, sharpe, yahoo_close
+from quant.research.nightly.common import OUT, evaluate, holdout_already_opened, log_trial, sharpe, yahoo_close
 
 COINS = ["BTC-USD", "ETH-USD"]
 COST_BPS, VOL_TGT = 13.0, 0.60

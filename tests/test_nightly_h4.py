@@ -7,8 +7,8 @@ import pandas as pd
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from quant.backtest import carry as carry_mod  # noqa: E402
-from quant.research.overnight import h4_funding_real as h4  # noqa: E402
-from quant.research.overnight.common import evaluate  # noqa: E402
+from quant.research.nightly import h4_funding_real as h4  # noqa: E402
+from quant.research.nightly.common import evaluate  # noqa: E402
 
 
 def test_daily_returns_from_intraday_equity():

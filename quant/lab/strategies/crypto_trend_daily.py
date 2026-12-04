@@ -1,6 +1,6 @@
 """CryptoTrendDaily: trend giornaliero long/flat su BTC ed ETH, volatilita' gestita (paper). Candidata della ricerca notturna.
 
-Regola (quant/research/overnight/h5_crypto_trend.py, SMA50, fissata prima dei risultati): a ogni chiusura giornaliera (00:00 UTC),
+Regola (quant/research/nightly/h5_crypto_trend.py, SMA50, fissata prima dei risultati): a ogni chiusura giornaliera (00:00 UTC),
 per ogni moneta, se close > media 50 giorni -> peso = min(1, 60% / vol annualizzata 30g), altrimenti 0; portafoglio = media
 delle monete. Dimensionamento: ALLOC = 0.35 del capitale (il resto resta in liquidita'), scelto per tenere il drawdown
 dell'holdout 2020-2026 entro ~-22% (a piena dimensione era -53%).
@@ -15,7 +15,7 @@ import pandas as pd
 from quant.core import CostModel
 from quant.lab.base import Decision, Expected, Instrument, Target
 from quant.lab.strategies._util import closed_bars, utc
-from quant.research.overnight.h5_crypto_trend import VOL_TGT
+from quant.research.nightly.h5_crypto_trend import VOL_TGT
 
 COINS = ["BTC-USD", "ETH-USD"]
 SMA_N, ALLOC = 50, 0.35

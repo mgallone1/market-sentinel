@@ -5,7 +5,7 @@ Valore naturale (niente leva), non ottimizzato. Il resto liquido al T-bill.
 Criterio fissato PRIMA di eseguire:
   - tutti i cancelli su 1991-2005 (holdout gia' visto da H1: dichiarato) E su 2006-2026 (universo originale di 21 ETF + BTC/ETH);
   - finestra MAI toccata 1986-1990 (pochi anni, poca potenza): basta rendimento in eccesso > 0 come conferma di segno.
-Uso: python -m quant.research.overnight.h1b_tsmom_noleverage
+Uso: python -m quant.research.nightly.h1b_tsmom_noleverage
 """
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ import pandas as pd
 
 import quant.portfolio.tsmom as ts
 from quant.portfolio.run_experiment import CRYPTO, ETF
-from quant.research.overnight import h1_tsmom_oos as h1
-from quant.research.overnight.common import OUT, evaluate, holdout_already_opened, log_trial, rf_daily, sharpe, yahoo_close
+from quant.research.nightly import h1_tsmom_oos as h1
+from quant.research.nightly.common import OUT, evaluate, holdout_already_opened, log_trial, rf_daily, sharpe, yahoo_close
 
 NAME = "H1b_tsmom_monthly_long_only_gross1"
 MAX_GROSS = 1.0

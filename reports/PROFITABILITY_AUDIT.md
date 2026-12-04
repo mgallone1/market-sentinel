@@ -348,3 +348,8 @@ Regola già esistente, nessun fit: BTC/ETH/SOL/XRP/DOGE, entra se funding medio 
 | Tempo in posizione | 45% | 13% |
 
 Verdetto: **non confermato**. Il carry guadagnava quando il funding era alto (mercato rialzista 2023-24); dopo luglio 2025 il funding è sceso sotto la soglia quasi sempre e le commissioni d'ingresso/uscita si mangiano il poco incassato. Limiti: funding stimato, non ufficiale; nessuna leva, nessun rischio di liquidazione modellato. File: `quant/research/funding_carry_check.py`, `reports/funding_carry/`.
+
+## Aggiornamento: ricerca notturna (8 prove pre-registrate)
+Nessuna prova passa tutti i cancelli. Migliore candidata: trend giornaliero BTC/ETH SMA50 (holdout 2020-2026 +55% annuo, DD −53%
+a piena dimensione; confermata su 8 monete mai usate). In paper nel lab come `crypto_trend_daily` al 35% del capitale.
+Dettagli: `reports/OVERNIGHT_RESULT.md`.

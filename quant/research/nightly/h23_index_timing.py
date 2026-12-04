@@ -6,7 +6,7 @@ H2: a fine mese, se la chiusura > media delle ultime 10 chiusure mensili -> 100%
 H3: a fine mese peso = min(1.5, 16% / volatilita' annualizzata dei rendimenti giornalieri del mese appena chiuso); resto al T-bill,
     leva oltre 1 pagata al T-bill.
 Costi 2 bps sul turnover (doppi 4 bps). Benchmark: buy & hold dello stesso indice. Sotto-periodi holdout: 1990-2001, 2002-2013, 2014-2026.
-Uso: python -m quant.research.overnight.h23_index_timing
+Uso: python -m quant.research.nightly.h23_index_timing
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import json
 import numpy as np
 import pandas as pd
 
-from quant.research.overnight.common import OUT, evaluate, holdout_already_opened, log_trial, rf_daily, sharpe, yahoo_close
+from quant.research.nightly.common import OUT, evaluate, holdout_already_opened, log_trial, rf_daily, sharpe, yahoo_close
 
 SUBS = [("1990-01-01", "2001-12-31"), ("2002-01-01", "2013-12-31"), ("2014-01-01", "2026-12-31")]
 TARGET_VOL, CAP = 0.16, 1.5

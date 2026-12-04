@@ -22,7 +22,7 @@ Pre-registrazione (fissata PRIMA di vedere i risultati, da non modificare dopo):
     dataclasses.replace in un dizionario temporaneo); sotto-periodi = tre terzi uguali delle date dell'holdout;
     var_sr_trials da reports/tsmom_multiasset/report.json;
   - log_trial una volta per fase per prova; un holdout gia' registrato non viene mai rieseguito.
-Uso: python -m quant.research.overnight.h4_funding_real  -> reports/overnight/h4_results.json
+Uso: python -m quant.research.nightly.h4_funding_real  -> reports/nightly/h4_results.json
 """
 from __future__ import annotations
 
@@ -36,7 +36,7 @@ import pandas as pd
 
 from quant.backtest import carry as carry_mod
 from quant.backtest.carry import combine_equal_weight, run_carry
-from quant.research.overnight.common import OUT, evaluate, holdout_already_opened, log_trial, rf_daily, sharpe
+from quant.research.nightly.common import OUT, evaluate, holdout_already_opened, log_trial, rf_daily, sharpe
 
 SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT"]
 START, END = "2023-10-01", "2026-11-30 23:00"

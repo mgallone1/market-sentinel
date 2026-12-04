@@ -9,7 +9,7 @@ parametro cambia. Universo di sostituti con storia lunga, fissato prima dei risu
   valute      DX-Y.NYB (dollaro, come UUP), 1/JPY=X (yen, come FXY)
 Costi 2 bps per lato (come l'originale), costi doppi 4 bps; liquidita' remunerata al T-bill (^IRX), leva pagata al T-bill.
 Benchmark: VFINX buy & hold; equal-weight dell'universo ribilanciato mensilmente.
-Uso: python -m quant.research.overnight.h1_tsmom_oos
+Uso: python -m quant.research.nightly.h1_tsmom_oos
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from quant.portfolio.tsmom import n_active, tsmom_weights
-from quant.research.overnight.common import OUT, evaluate, holdout_already_opened, log_trial, rf_daily, yahoo_close
+from quant.research.nightly.common import OUT, evaluate, holdout_already_opened, log_trial, rf_daily, yahoo_close
 
 NAME = "H1_tsmom_monthly_long_only_1991_2005"
 UNIVERSE = ["VFINX", "^IXIC", "^RUT", "^FTSE", "^N225", "^GDAXI", "^HSI", "^GSPTSE", "VUSTX", "VFITX", "VWESX",

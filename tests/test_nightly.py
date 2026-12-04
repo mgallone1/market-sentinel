@@ -7,8 +7,8 @@ import pandas as pd
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from quant.research.overnight import common, h5_crypto_trend as h5  # noqa: E402
-from quant.research.overnight import h23_index_timing as h23  # noqa: E402
+from quant.research.nightly import common, h5_crypto_trend as h5  # noqa: E402
+from quant.research.nightly import h23_index_timing as h23  # noqa: E402
 
 
 def _px(n=400, seed=0):
