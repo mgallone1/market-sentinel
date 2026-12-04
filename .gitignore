@@ -11,3 +11,21 @@ trader/universe.txt
 *.png
 *.jpg
 *.jpeg
+
+# Segnali intermedi della replica v2 (si rigenerano dalla cache dati)
+reports/live_replica_v2/*
+!reports/live_replica_v2/results.json
+!reports/live_replica_v2/metagate_folds.json
+
+# Esperimenti timeframe lunghi: restano tracciati solo i risultati
+reports/long_tf/*
+!reports/long_tf/results_train.json
+!reports/long_tf/results_holdout.json
+
+# Lettore di direzione: restano tracciati solo i risultati
+reports/direction_reader/*
+!reports/direction_reader/results_train.json
+!reports/direction_reader/results_holdout.json
+
+# day_trader_check: tieni solo risultati sintetici
+reports/day_trader_check/trades_*.json

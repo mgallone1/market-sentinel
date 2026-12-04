@@ -1,0 +1,254 @@
+{
+ "universe_n": 148,
+ "skipped": [],
+ "refused_by_skill": {
+  "1": 0,
+  "2": 0
+ },
+ "spy_buy_hold": {
+  "from": "2026-09-11",
+  "to": "2026-12-03",
+  "return_pct": -3.36
+ },
+ "cost_bps": 3.0,
+ "variants": {
+  "1R": {
+   "summary": {
+    "n": 4689,
+    "exp_R": -0.1167,
+    "exp_pct": -0.0975,
+    "win_rate": 0.4656,
+    "profit_factor": 0.758,
+    "target": 1720,
+    "stop": 1857,
+    "close": 1112
+   },
+   "bootstrap_by_day": {
+    "p_mean_gt_0": 0.0002,
+    "ci95": [
+     -0.17511599033591987,
+     -0.06059076121047434
+    ],
+    "n_days": 58
+   },
+   "null_exp_R": -0.0049,
+   "first_half": {
+    "n": 2285,
+    "exp_R": -0.1245,
+    "exp_pct": -0.0819,
+    "win_rate": 0.4661,
+    "profit_factor": 0.743,
+    "target": 829,
+    "stop": 902,
+    "close": 554
+   },
+   "second_half": {
+    "n": 2404,
+    "exp_R": -0.1094,
+    "exp_pct": -0.1124,
+    "win_rate": 0.4651,
+    "profit_factor": 0.773,
+    "target": 891,
+    "stop": 955,
+    "close": 558
+   },
+   "sens": {
+    "cost0_exp_R": -0.0375,
+    "cost6_exp_R": -0.1959
+   },
+   "works": false,
+   "time_machine": {
+    "trades_with_verdict": 3127,
+    "by_class": {
+     "favorevole": {
+      "n": 609,
+      "exp_R": -0.0278,
+      "exp_pct": -0.0197,
+      "win_rate": 0.5074,
+      "profit_factor": 0.932,
+      "target": 221,
+      "stop": 197,
+      "close": 191
+     },
+     "coin flip": {
+      "n": 1671,
+      "exp_R": -0.1145,
+      "exp_pct": -0.1046,
+      "win_rate": 0.4698,
+      "profit_factor": 0.77,
+      "target": 654,
+      "stop": 699,
+      "close": 318
+     },
+     "sfavorevole": {
+      "n": 845,
+      "exp_R": -0.1315,
+      "exp_pct": -0.1348,
+      "win_rate": 0.4533,
+      "profit_factor": 0.73,
+      "target": 297,
+      "stop": 338,
+      "close": 210
+     },
+     "nessuno": {
+      "n": 2,
+      "exp_R": 0.3258,
+      "exp_pct": 2.654,
+      "win_rate": 0.5,
+      "profit_factor": 3.08,
+      "target": 1,
+      "stop": 0,
+      "close": 1
+     }
+    },
+    "calibration": [
+     {
+      "previsto_target_prima": 0.403,
+      "reale_target_prima": 0.454,
+      "n": 482
+     },
+     {
+      "previsto_target_prima": 0.458,
+      "reale_target_prima": 0.5,
+      "n": 482
+     },
+     {
+      "previsto_target_prima": 0.492,
+      "reale_target_prima": 0.49,
+      "n": 482
+     },
+     {
+      "previsto_target_prima": 0.525,
+      "reale_target_prima": 0.479,
+      "n": 482
+     },
+     {
+      "previsto_target_prima": 0.589,
+      "reale_target_prima": 0.51,
+      "n": 482
+     }
+    ],
+    "max_pool_date": "2026-12-02"
+   }
+  },
+  "2R": {
+   "summary": {
+    "n": 4689,
+    "exp_R": -0.1169,
+    "exp_pct": -0.1009,
+    "win_rate": 0.3948,
+    "profit_factor": 0.784,
+    "target": 653,
+    "stop": 2067,
+    "close": 1969
+   },
+   "bootstrap_by_day": {
+    "p_mean_gt_0": 0.0028,
+    "ci95": [
+     -0.20051794943253748,
+     -0.037197641739165836
+    ],
+    "n_days": 58
+   },
+   "null_exp_R": 0.0227,
+   "first_half": {
+    "n": 2285,
+    "exp_R": -0.1026,
+    "exp_pct": -0.0576,
+    "win_rate": 0.4031,
+    "profit_factor": 0.808,
+    "target": 320,
+    "stop": 987,
+    "close": 978
+   },
+   "second_half": {
+    "n": 2404,
+    "exp_R": -0.1306,
+    "exp_pct": -0.1421,
+    "win_rate": 0.3869,
+    "profit_factor": 0.761,
+    "target": 333,
+    "stop": 1080,
+    "close": 991
+   },
+   "sens": {
+    "cost0_exp_R": -0.0378,
+    "cost6_exp_R": -0.1961
+   },
+   "works": false,
+   "time_machine": {
+    "trades_with_verdict": 3127,
+    "by_class": {
+     "favorevole": {
+      "n": 118,
+      "exp_R": 0.1049,
+      "exp_pct": 0.105,
+      "win_rate": 0.4576,
+      "profit_factor": 1.196,
+      "target": 30,
+      "stop": 54,
+      "close": 34
+     },
+     "coin flip": {
+      "n": 791,
+      "exp_R": -0.1875,
+      "exp_pct": -0.1235,
+      "win_rate": 0.3565,
+      "profit_factor": 0.715,
+      "target": 155,
+      "stop": 450,
+      "close": 186
+     },
+     "sfavorevole": {
+      "n": 2213,
+      "exp_R": -0.0799,
+      "exp_pct": -0.1019,
+      "win_rate": 0.413,
+      "profit_factor": 0.837,
+      "target": 260,
+      "stop": 870,
+      "close": 1083
+     },
+     "nessuno": {
+      "n": 5,
+      "exp_R": 0.1894,
+      "exp_pct": 1.0941,
+      "win_rate": 0.8,
+      "profit_factor": 4.022,
+      "target": 0,
+      "stop": 0,
+      "close": 5
+     }
+    },
+    "calibration": [
+     {
+      "previsto_target_prima": 0.096,
+      "reale_target_prima": 0.179,
+      "n": 364
+     },
+     {
+      "previsto_target_prima": 0.203,
+      "reale_target_prima": 0.223,
+      "n": 364
+     },
+     {
+      "previsto_target_prima": 0.258,
+      "reale_target_prima": 0.284,
+      "n": 363
+     },
+     {
+      "previsto_target_prima": 0.302,
+      "reale_target_prima": 0.253,
+      "n": 364
+     },
+     {
+      "previsto_target_prima": 0.364,
+      "reale_target_prima": 0.286,
+      "n": 364
+     }
+    ],
+    "max_pool_date": "2026-12-02"
+   }
+  }
+ }
+}

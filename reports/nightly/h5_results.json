@@ -1,0 +1,98 @@
+{
+ "H5_crypto_trend_sma50": {
+  "name": "H5_crypto_trend_sma50",
+  "selection_2015_2019": {
+   "excess_sharpe": 1.3172974661573946,
+   "bh_sharpe": 0.9301047680358614,
+   "ann": 0.6763338999919107,
+   "ok": true
+  },
+  "holdout_2020_2026": {
+   "excess_sharpe": 1.1387430386434148,
+   "cagr": 0.3536654955194136,
+   "excess_ann": 0.35004756167674517,
+   "maxdd": -0.5282995606428589,
+   "p_mean_excess_gt_0": 1.0,
+   "dsr": 0.9556390401695795,
+   "n_trials": 118,
+   "benchmark_excess_sharpe": {
+    "EW_buy_hold": 0.7071243467774703
+   },
+   "subperiods_excess_ann": {
+    "2020-01-01..2021-12-31": 0.7775230601339558,
+    "2022-01-01..2023-12-31": 0.09464846493382024,
+    "2024-01-01..2026-12-31": 0.23213993889855464
+   },
+   "double_cost_excess_ann": 0.33314661793074807,
+   "gates": {
+    "1_net_positive": true,
+    "2a_bootstrap_p_ge_95": true,
+    "2b_dsr_ge_95": true,
+    "3a_sharpe_ge_benchmark": true,
+    "3b_maxdd_le_25": false,
+    "4a_subperiods_2of3": true,
+    "4b_double_cost_positive": true
+   },
+   "passes_all": false,
+   "n_days": 2530,
+   "window": [
+    "2020-01-01",
+    "2026-12-04"
+   ],
+   "time_in_market": 0.6114624505928854,
+   "avg_exposure": 0.4875908276385427,
+   "bh_cagr": 0.404432366812308,
+   "cagr_365": 0.5505391002789728,
+   "bh_maxdd": -0.763106765386782
+  },
+  "passes_all": false
+ },
+ "H5_crypto_trend_sma200": {
+  "name": "H5_crypto_trend_sma200",
+  "selection_2015_2019": {
+   "excess_sharpe": 1.2225919240651677,
+   "bh_sharpe": 0.9301047680358614,
+   "ann": 0.6702304865322026,
+   "ok": true
+  },
+  "holdout_2020_2026": {
+   "excess_sharpe": 0.8843414312953766,
+   "cagr": 0.26044712583655616,
+   "excess_ann": 0.28261252171892765,
+   "maxdd": -0.38064277094590415,
+   "p_mean_excess_gt_0": 0.995,
+   "dsr": 0.8118432803147165,
+   "n_trials": 118,
+   "benchmark_excess_sharpe": {
+    "EW_buy_hold": 0.7071243467774703
+   },
+   "subperiods_excess_ann": {
+    "2020-01-01..2021-12-31": 0.5900133552724549,
+    "2022-01-01..2023-12-31": 0.18250446193574363,
+    "2024-01-01..2026-12-31": 0.1407686249126564
+   },
+   "double_cost_excess_ann": 0.27549870282272587,
+   "gates": {
+    "1_net_positive": true,
+    "2a_bootstrap_p_ge_95": true,
+    "2b_dsr_ge_95": false,
+    "3a_sharpe_ge_benchmark": true,
+    "3b_maxdd_le_25": false,
+    "4a_subperiods_2of3": true,
+    "4b_double_cost_positive": true
+   },
+   "passes_all": false,
+   "n_days": 2530,
+   "window": [
+    "2020-01-01",
+    "2026-12-04"
+   ],
+   "time_in_market": 0.6367588932806324,
+   "avg_exposure": 0.5170391060694574,
+   "bh_cagr": 0.404432366812308,
+   "cagr_365": 0.3983025637244244,
+   "bh_maxdd": -0.763106765386782
+  },
+  "passes_all": false
+ }
+}

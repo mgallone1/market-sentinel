@@ -1,0 +1,46 @@
+{
+ "expected_from_readme": {
+  "trigger_price": 364.18,
+  "or_high": 362.18,
+  "or_low": 354.47,
+  "stop": 358.32,
+  "target": 370.04,
+  "p_target": 29.4,
+  "p_stop": 25.5,
+  "p_neither": 45.1,
+  "history_fired": 33,
+  "history_target": 13,
+  "history_stop": 15,
+  "history_neither": 5
+ },
+ "got": {
+  "trigger_price": 364.1759948730469,
+  "or_high": 362.18,
+  "or_low": 354.47,
+  "stop": 358.32,
+  "target": 370.04,
+  "p_target": 29.4,
+  "p_stop": 25.5,
+  "p_neither": 45.1,
+  "history_fired": 33,
+  "history_target": 13,
+  "history_stop": 15,
+  "history_neither": 5,
+  "verdict": "Close to a coin flip: target first 29.4 % vs stop first 25.5 %."
+ },
+ "match": {
+  "trigger_price": true,
+  "or_high": true,
+  "or_low": true,
+  "stop": true,
+  "target": true,
+  "p_target": true,
+  "p_stop": true,
+  "p_neither": true,
+  "history_fired": true,
+  "history_target": true,
+  "history_stop": true,
+  "history_neither": true
+ },
+ "all_match": true
+}

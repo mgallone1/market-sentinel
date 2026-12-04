@@ -1,0 +1,90 @@
+{
+ "H2_faber_10m": {
+  "name": "H2_faber_10m",
+  "selection_1950_1989": {
+   "excess_sharpe": 0.33813263695169804,
+   "bh_excess_sharpe": 0.196674806645177,
+   "ok": true
+  },
+  "holdout_1990_2026": {
+   "excess_sharpe": 0.5497341477490769,
+   "cagr": 0.09196047402360152,
+   "excess_ann": 0.06848679757036889,
+   "maxdd": -0.24180266105959114,
+   "p_mean_excess_gt_0": 1.0,
+   "dsr": 0.37076659273964163,
+   "n_trials": 118,
+   "benchmark_excess_sharpe": {
+    "VFINX_buy_hold": 0.5013388805323286
+   },
+   "subperiods_excess_ann": {
+    "1990-01-01..2001-12-31": 0.06345165559061668,
+    "2002-01-01..2013-12-31": 0.08048461979333608,
+    "2014-01-01..2026-12-31": 0.06202556341009378
+   },
+   "double_cost_excess_ann": 0.06819412093847299,
+   "gates": {
+    "1_net_positive": true,
+    "2a_bootstrap_p_ge_95": true,
+    "2b_dsr_ge_95": false,
+    "3a_sharpe_ge_benchmark": true,
+    "3b_maxdd_le_25": true,
+    "4a_subperiods_2of3": true,
+    "4b_double_cost_positive": true
+   },
+   "passes_all": false,
+   "n_days": 9299,
+   "window": [
+    "1990-01-02",
+    "2026-12-03"
+   ]
+  },
+  "bh_cagr": 0.1065554846997181,
+  "avg_weight": 0.7820195719969889,
+  "passes_all": false
+ },
+ "H3_vol_managed": {
+  "name": "H3_vol_managed",
+  "selection_1950_1989": {
+   "excess_sharpe": 0.19401490065245508,
+   "bh_excess_sharpe": 0.196674806645177,
+   "ok": false
+  },
+  "holdout_1990_2026": {
+   "excess_sharpe": 0.5823537301437176,
+   "cagr": 0.11846763243757685,
+   "excess_ann": 0.09926929230332389,
+   "maxdd": -0.4339696823389193,
+   "p_mean_excess_gt_0": 1.0,
+   "dsr": 0.4467052695044583,
+   "n_trials": 118,
+   "benchmark_excess_sharpe": {
+    "VFINX_buy_hold": 0.5013388805323286
+   },
+   "subperiods_excess_ann": {
+    "1990-01-01..2001-12-31": 0.08905374077681287,
+    "2002-01-01..2013-12-31": 0.0863853466149155,
+    "2014-01-01..2026-12-31": 0.12076316613315688
+   },
+   "double_cost_excess_ann": 0.09876315768515563,
+   "gates": {
+    "1_net_positive": true,
+    "2a_bootstrap_p_ge_95": true,
+    "2b_dsr_ge_95": false,
+    "3a_sharpe_ge_benchmark": true,
+    "3b_maxdd_le_25": false,
+    "4a_subperiods_2of3": true,
+    "4b_double_cost_positive": true
+   },
+   "passes_all": false,
+   "n_days": 9299,
+   "window": [
+    "1990-01-02",
+    "2026-12-03"
+   ]
+  },
+  "bh_cagr": 0.1065554846997181,
+  "avg_weight": 1.1568007750771572,
+  "passes_all": false
+ }
+}

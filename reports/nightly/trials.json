@@ -1,0 +1,153 @@
+[
+ {
+  "trial": "H1_tsmom_monthly_long_only_1991_2005",
+  "stage": "holdout",
+  "time": "2026-12-04T22:04:24.995328+00:00",
+  "passes_all": false,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": true,
+   "2b_dsr_ge_95": true,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": false,
+   "4a_subperiods_2of3": true,
+   "4b_double_cost_positive": true
+  }
+ },
+ {
+  "trial": "H1b_tsmom_monthly_long_only_gross1",
+  "stage": "holdout",
+  "time": "2026-12-04T22:05:26.487566+00:00",
+  "passes_all": false,
+  "gates": {
+   "1991_2005": true,
+   "2006_2026": false,
+   "1986_1990_sign": false
+  }
+ },
+ {
+  "trial": "H2_faber_10m",
+  "stage": "holdout",
+  "time": "2026-12-04T22:06:00.071771+00:00",
+  "passes_all": false,
+  "gates": null
+ },
+ {
+  "trial": "H3_vol_managed",
+  "stage": "holdout",
+  "time": "2026-12-04T22:06:00.953537+00:00",
+  "passes_all": false,
+  "gates": null
+ },
+ {
+  "trial": "H5_crypto_trend_sma50",
+  "stage": "selection",
+  "time": "2026-12-04T22:06:49.309740+00:00",
+  "passes_all": true,
+  "gates": {
+   "1_net_positive": true
+  }
+ },
+ {
+  "trial": "H5_crypto_trend_sma50",
+  "stage": "holdout",
+  "time": "2026-12-04T22:06:49.544935+00:00",
+  "passes_all": false,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": true,
+   "2b_dsr_ge_95": true,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": false,
+   "4a_subperiods_2of3": true,
+   "4b_double_cost_positive": true
+  }
+ },
+ {
+  "trial": "H5_crypto_trend_sma200",
+  "stage": "selection",
+  "time": "2026-12-04T22:06:49.552821+00:00",
+  "passes_all": true,
+  "gates": {
+   "1_net_positive": true
+  }
+ },
+ {
+  "trial": "H5_crypto_trend_sma200",
+  "stage": "holdout",
+  "time": "2026-12-04T22:06:49.771935+00:00",
+  "passes_all": false,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": true,
+   "2b_dsr_ge_95": false,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": false,
+   "4a_subperiods_2of3": true,
+   "4b_double_cost_positive": true
+  }
+ },
+ {
+  "trial": "H5_confirm_sma50_other_coins",
+  "stage": "holdout",
+  "time": "2026-12-04T22:07:27.190687+00:00",
+  "passes_all": true,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": true,
+   "2b_dsr_ge_95": false,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": false,
+   "4a_subperiods_2of3": true,
+   "4b_double_cost_positive": true
+  }
+ },
+ {
+  "trial": "H4a_funding_carry_real_exit3",
+  "stage": "selection",
+  "time": "2026-12-04T22:12:39.610932+00:00",
+  "passes_all": true,
+  "gates": {
+   "selection_net_positive": true
+  }
+ },
+ {
+  "trial": "H4a_funding_carry_real_exit3",
+  "stage": "holdout",
+  "time": "2026-12-04T22:12:39.758054+00:00",
+  "passes_all": false,
+  "gates": {
+   "1_net_positive": false,
+   "2a_bootstrap_p_ge_95": false,
+   "2b_dsr_ge_95": false,
+   "3a_sharpe_ge_benchmark": false,
+   "3b_maxdd_le_25": true,
+   "4a_subperiods_2of3": false,
+   "4b_double_cost_positive": false
+  }
+ },
+ {
+  "trial": "H4b_funding_carry_real_exit0",
+  "stage": "selection",
+  "time": "2026-12-04T22:12:39.974038+00:00",
+  "passes_all": true,
+  "gates": {
+   "selection_net_positive": true
+  }
+ },
+ {
+  "trial": "H4b_funding_carry_real_exit0",
+  "stage": "holdout",
+  "time": "2026-12-04T22:12:40.126865+00:00",
+  "passes_all": false,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": false,
+   "2b_dsr_ge_95": false,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": true,
+   "4a_subperiods_2of3": false,
+   "4b_double_cost_positive": false
+  }
+ }
+]

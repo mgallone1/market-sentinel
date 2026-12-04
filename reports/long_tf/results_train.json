@@ -1,0 +1,66 @@
+{
+ "stage": "train",
+ "btc_buy_hold": 1.4207073504312149,
+ "trials": [
+  {
+   "trial": "t4h_all",
+   "n_trades": 704,
+   "exp_net_pct": 0.05,
+   "exp_gross_pct": 0.232,
+   "exp_R": 0.088,
+   "win_rate": 0.328,
+   "profit_factor": 1.016,
+   "total_return": 0.006,
+   "max_dd": -0.294,
+   "p_exp_gt_0": 0.5288,
+   "avg_hold_h": 85.4,
+   "dsr": 0.412,
+   "passes": false
+  },
+  {
+   "trial": "t1d_all",
+   "n_trades": 127,
+   "exp_net_pct": -1.07,
+   "exp_gross_pct": -0.156,
+   "exp_R": -0.009,
+   "win_rate": 0.276,
+   "profit_factor": 0.867,
+   "total_return": -0.126,
+   "max_dd": -0.212,
+   "p_exp_gt_0": 0.4034,
+   "avg_hold_h": 478.3,
+   "dsr": 0.238,
+   "passes": false
+  },
+  {
+   "trial": "mom7d_btceth",
+   "n_trades": 199,
+   "exp_net_pct": -0.213,
+   "exp_gross_pct": -0.031,
+   "exp_R": -0.005,
+   "win_rate": 0.322,
+   "profit_factor": 0.913,
+   "total_return": -0.002,
+   "max_dd": -0.083,
+   "p_exp_gt_0": 0.4066,
+   "avg_hold_h": 132.2,
+   "dsr": 0.35,
+   "passes": false
+  },
+  {
+   "trial": "t1d_btceth",
+   "n_trades": 33,
+   "exp_net_pct": -0.058,
+   "exp_gross_pct": 0.572,
+   "exp_R": 0.14,
+   "win_rate": 0.364,
+   "profit_factor": 0.989,
+   "total_return": 0.008,
+   "max_dd": -0.058,
+   "p_exp_gt_0": 0.6546,
+   "avg_hold_h": 501.8,
+   "dsr": 0.391,
+   "passes": false
+  }
+ ]
+}

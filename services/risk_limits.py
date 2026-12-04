@@ -5,6 +5,7 @@ exits/closes must never be routed here. Refuses rather than shrinks orders.
 """
 import json
 import os
+import threading
 import datetime as _dt
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
@@ -117,6 +118,8 @@ class RiskState:
     def __init__(self, path: str = "data/risk_state.json"):
         self.path = path
         self.data: Dict[str, Any] = {"days": {}}
+        # I job Bybit e Alpaca girano in thread diversi: read-modify-write protetti da un lock.
+        self.lock = threading.RLock()
         self.load()
 
     def load(self) -> None:
@@ -129,18 +132,29 @@ class RiskState:
             self.data = {"days": {}}
 
     def save(self) -> None:
-        try:
-            d = os.path.dirname(self.path)
-            if d:
-                os.makedirs(d, exist_ok=True)
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, indent=1, sort_keys=True)
-            os.replace(tmp, self.path)
-        except OSError as e:
-            print(f"[!] Risk state non salvato: {e}")
+        with self._lock():
+            try:
+                d = os.path.dirname(self.path)
+                if d:
+                    os.makedirs(d, exist_ok=True)
+                tmp = f"{self.path}.{threading.get_ident()}.tmp"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump(self.data, f, indent=1, sort_keys=True)
+                os.replace(tmp, self.path)
+            except OSError as e:
+                print(f"[!] Risk state non salvato: {e}")
+
+    def _lock(self):
+        lk = getattr(self, "lock", None)
+        if lk is None:
+            lk = self.lock = threading.RLock()
+        return lk
 
     def rec(self, broker: str, now: Optional[_dt.datetime] = None, equity: Optional[float] = None) -> Dict[str, Any]:
+        with self._lock():
+            return self._rec(broker, now, equity)
+
+    def _rec(self, broker: str, now: Optional[_dt.datetime] = None, equity: Optional[float] = None) -> Dict[str, Any]:
         """Today's record (created on rollover; streak/pause carried over)."""
         day = _utc(now).date().isoformat()
         days = self.data.setdefault("days", {})
@@ -181,15 +195,32 @@ def _risk_of(entry: float, stop: Optional[float], qty: float) -> float:
     return abs(entry - stop) * qty if stop else 0.0
 
 
+def _side_sign(side: Any) -> int:
+    s = str(side or "").strip().upper()
+    if s in ("LONG", "BUY"):
+        return 1
+    if s in ("SHORT", "SELL"):
+        return -1
+    return 0
+
+
 def open_risk_usd(cfg: RiskConfig, open_positions: List[Dict[str, Any]]) -> float:
-    """Sum of distance-to-stop x size. Positions: dicts with entry_price/size and optional stop_loss."""
+    """Sum of distance-to-stop x size. Positions: dicts with entry_price/size, optional stop_loss and side.
+
+    Con `side` noto, uno stop gia' spostato in profitto (oltre l'entry) vale rischio 0: prima veniva contato
+    come rischio e bloccava nuovi ingressi senza motivo.
+    """
     total = 0.0
     for p in open_positions or []:
         size = abs(float(p.get("size", 0) or 0))
         entry = float(p.get("entry_price", 0) or 0)
         stop = float(p.get("stop_loss", 0) or 0)
+        sign = _side_sign(p.get("side"))
         if stop > 0 and entry > 0:
-            total += abs(entry - stop) * size
+            if sign:
+                total += max(0.0, sign * (entry - stop)) * size
+            else:
+                total += abs(entry - stop) * size
         else:
             total += entry * size * cfg.fallback_stop_pct / 100.0
     return total
@@ -199,10 +230,21 @@ def check_entry(cfg: RiskConfig, state: RiskState, broker: str, equity: float,
                 open_positions: List[Dict[str, Any]], entry_price: float,
                 stop_price: Optional[float], take_profit_price: Optional[float],
                 qty_or_notional: float, now: Optional[_dt.datetime] = None,
-                is_notional: bool = False) -> Tuple[bool, str]:
-    """Pre-trade gate for NEW entries only. Returns (allowed, reason)."""
+                is_notional: bool = False, fee_rt_pct: float = 0.0) -> Tuple[bool, str]:
+    """Pre-trade gate for NEW entries only. Returns (allowed, reason).
+
+    fee_rt_pct: commissioni+slippage round-trip in % del prezzo; vengono sottratte al reward e aggiunte
+    al rischio (perdita a stop e R:R sono quindi al netto dei costi).
+    """
     if not cfg.enabled:
         return True, ""
+    with state._lock():
+        return _check_entry(cfg, state, broker, equity, open_positions, entry_price, stop_price,
+                            take_profit_price, qty_or_notional, now, is_notional, fee_rt_pct)
+
+
+def _check_entry(cfg, state, broker, equity, open_positions, entry_price, stop_price, take_profit_price,
+                 qty_or_notional, now, is_notional, fee_rt_pct) -> Tuple[bool, str]:
     now = _utc(now)
     broker = broker.upper()
     if not equity or equity <= 0 or not entry_price or entry_price <= 0:
@@ -241,16 +283,22 @@ def check_entry(cfg: RiskConfig, state: RiskState, broker: str, equity: float,
             return False, "NO_STOP: stop obbligatorio"
         return True, ""
 
+    if take_profit_price and take_profit_price > 0:
+        # Stop e target devono stare da parti opposte rispetto all'ingresso.
+        if (take_profit_price - entry_price) * (entry_price - stop_price) <= 0:
+            return False, "STOP_SIDE: stop e target non sono su lati opposti dell'ingresso"
+
     qty = qty_or_notional / entry_price if is_notional else qty_or_notional
+    fee_px = entry_price * max(0.0, float(fee_rt_pct or 0.0)) / 100.0
     stop_dist = abs(entry_price - stop_price)
-    loss = stop_dist * qty
+    loss = (stop_dist + fee_px) * qty
     if loss > equity * cfg.max_loss_per_trade_pct / 100.0 + 1e-9:
         return False, f"TRADE_RISK: perdita a stop {loss / equity * 100:.2f}% > {cfg.max_loss_per_trade_pct}%"
 
     if take_profit_price and take_profit_price > 0 and stop_dist > 0:
-        rr = abs(take_profit_price - entry_price) / stop_dist
+        rr = (abs(take_profit_price - entry_price) - fee_px) / (stop_dist + fee_px)
         if rr + 1e-9 < cfg.min_reward_risk:
-            return False, f"REWARD_RISK: R:R {rr:.2f} < {cfg.min_reward_risk}"
+            return False, f"REWARD_RISK: R:R netto {rr:.2f} < {cfg.min_reward_risk}"
 
     total = open_risk_usd(cfg, open_positions) + loss
     if total > equity * cfg.max_open_risk_pct / 100.0 + 1e-9:
@@ -262,9 +310,10 @@ def record_open(cfg: RiskConfig, state: RiskState, broker: str, equity: Optional
                 now: Optional[_dt.datetime] = None) -> None:
     if not cfg.enabled:
         return
-    r = state.rec(broker.upper(), now, equity)
-    r["trades_opened"] = int(r.get("trades_opened", 0)) + 1
-    state.save()
+    with state._lock():
+        r = state.rec(broker.upper(), now, equity)
+        r["trades_opened"] = int(r.get("trades_opened", 0)) + 1
+        state.save()
 
 
 def record_close(cfg: RiskConfig, state: RiskState, broker: str, pnl: float,
@@ -272,12 +321,13 @@ def record_close(cfg: RiskConfig, state: RiskState, broker: str, pnl: float,
     if not cfg.enabled:
         return
     now = _utc(now)
-    r = state.rec(broker.upper(), now)
-    r["realized_pnl"] = float(r.get("realized_pnl", 0.0)) + float(pnl)
-    if pnl < 0:
-        r["consecutive_losses"] = int(r.get("consecutive_losses", 0)) + 1
-        if r["consecutive_losses"] >= cfg.max_consec_losses:
-            r["pause_until"] = (now + _dt.timedelta(minutes=cfg.cooldown_min)).isoformat()
-    elif pnl > 0:
-        r["consecutive_losses"] = 0
-    state.save()
+    with state._lock():
+        r = state.rec(broker.upper(), now)
+        r["realized_pnl"] = float(r.get("realized_pnl", 0.0)) + float(pnl)
+        if pnl < 0:
+            r["consecutive_losses"] = int(r.get("consecutive_losses", 0)) + 1
+            if r["consecutive_losses"] >= cfg.max_consec_losses:
+                r["pause_until"] = (now + _dt.timedelta(minutes=cfg.cooldown_min)).isoformat()
+        elif pnl > 0:
+            r["consecutive_losses"] = 0
+        state.save()

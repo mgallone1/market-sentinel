@@ -15,6 +15,7 @@ import io
 import json
 import html
 import time
+import threading
 import asyncio
 import pypdf
 from pathlib import Path
@@ -1847,32 +1848,47 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
         # Riconoscimento speciale per Crypto (BTC, ETH, SOL, LINK, AVAX...) -> 100% SU BYBIT FUTURES DEMO
         is_crypto_target = any(c in resolved_sym for c in ["BTC", "ETH", "SOL", "LINK", "AVAX", "XRP", "DOGE", "BITCOIN", "ETHEREUM", "SOLANA"]) or "/" in resolved_sym
         if is_crypto_target:
-            bybit_sym = "BTCUSDT" if "BTC" in resolved_sym or "BITCOIN" in resolved_sym else (
-                "ETHUSDT" if "ETH" in resolved_sym or "ETHEREUM" in resolved_sym else (
-                    "SOLUSDT" if "SOL" in resolved_sym or "SOLANA" in resolved_sym else (
-                        "LINKUSDT" if "LINK" in resolved_sym else (
-                            "AVAXUSDT" if "AVAX" in resolved_sym else (
-                                "XRPUSDT" if "XRP" in resolved_sym else (
-                                    "DOGEUSDT" if "DOGE" in resolved_sym else f"{resolved_sym.replace('/', '')}USDT"
-                                )
-                            )
-                        )
+            bybit_sym = _bybit_symbol_from_text(resolved_sym)
+            side_bybit = "Buy" if side.lower() in ["buy", "long", "compra"] else "Sell"
+
+            # "vendi BTC" con un LONG aperto = chiudi il long (non aprire uno short).
+            if action == "vendi":
+                open_pos = _bybit_positions_or_none() or []
+                if any(p.get("symbol") == bybit_sym and str(p.get("side")).upper() == "BUY" for p in open_pos):
+                    c_res = bybit_service.close_position(bybit_sym)
+                    await status_order_msg.edit_text(
+                        f"✅ Posizione LONG {bybit_sym} chiusa a mercato." if "error" not in c_res
+                        else f"⚠️ Chiusura {bybit_sym} fallita: {c_res.get('error')}"
                     )
-                )
-            )
-            # Se l'utente specifica un importo in valuta lo usa, altrimenti assegna default aggressivo di $15.000
+                    return
+
+            tick = bybit_service.get_realtime_tickers([bybit_sym]).get(bybit_sym, {})
+            last_px = float(tick.get("last_price") or 0.0)
+            if last_px <= 0:
+                await status_order_msg.edit_text(f"⚠️ Prezzo live di {bybit_sym} non disponibile: ordine annullato.")
+                return
+            # Importo in valuta = notional; quantita' (azioni/quote/pezzi) = numero di coin (prima: N x 15.000 $).
             if unit in ["$", "usd", "euro", "dollari"]:
                 notional_amt = val_num
-            elif unit in ["azioni", "quote", "crypto", "pezzi"] and val_num <= 10:
-                notional_amt = val_num * 15000.0
             else:
-                notional_amt = 15000.0
+                notional_amt = val_num * last_px
 
-            side_bybit = "Buy" if side.lower() in ["buy", "long", "compra"] else "Sell"
             action_label = "LONG (Rialzista)" if side_bybit == "Buy" else "SHORT (Ribassista)"
             action_icon = "🟢" if side_bybit == "Buy" else "🔻"
+            sgn = 1 if side_bybit == "Buy" else -1
+            ok_gate, why_gate = _manual_entry_precheck(
+                "BYBIT", bybit_sym, last_px, last_px * (1 - sgn * MANUAL_SL_PCT / 100.0),
+                last_px * (1 + sgn * MANUAL_TP_PCT / 100.0), notional_amt, True,
+            )
+            if not ok_gate:
+                await status_order_msg.edit_text(f"🚧 Ordine manuale bloccato dal risk manager: {why_gate}")
+                return
 
-            res_order = bybit_service.place_order(symbol=bybit_sym, side=side_bybit, notional_usd=notional_amt, take_profit_pct=0.8, stop_loss_pct=0.6)
+            res_order = bybit_service.place_order(symbol=bybit_sym, side=side_bybit, notional_usd=notional_amt,
+                                                  take_profit_pct=MANUAL_TP_PCT, stop_loss_pct=MANUAL_SL_PCT)
+            if "error" not in res_order:
+                _register_manual_fill("BYBIT", bybit_sym, "LONG" if side_bybit == "Buy" else "SHORT",
+                                      float(res_order.get("price") or last_px), notional_amt, MANUAL_SL_PCT, MANUAL_TP_PCT)
             if "error" in res_order:
                 await status_order_msg.edit_text(
                     f"⚠️ *Errore ordine Crypto su Bybit:*\n`{res_order['error']}`",
@@ -1886,10 +1902,10 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
                     f"• *Operazione:* `{action_label}`\n"
                     f"• *Importo Notionale:* `${notional_amt:,.2f} USDT`\n"
                     f"• *Prezzo Esecuzione:* `${res_order.get('price'):.2f}`\n"
-                    f"• *Take Profit:* `${res_order.get('take_profit')}` (+0.80% ~+$120 USDT)\n"
-                    f"• *Stop Loss:* `${res_order.get('stop_loss')}` (-0.60%)\n"
-                    f"• *Protezione Break-Even:* Attiva al +0.30%\n"
-                    f"• *Status:* `APERTO SUL CONTO DEMO BYBIT` 🎯\n\n"
+                    f"• *Take Profit:* `${res_order.get('take_profit')}` (+{MANUAL_TP_PCT:.2f}%)\n"
+                    f"• *Stop Loss:* `${res_order.get('stop_loss')}` (-{MANUAL_SL_PCT:.2f}%)\n"
+                    f"• *Protezione Break-Even:* stop a +0.30% quando il trade arriva a +0.55%\n"
+                    f"• *Status:* `APERTO SU BYBIT ({'DEMO' if getattr(bybit_service, 'demo', True) else 'LIVE'})` 🎯\n\n"
                     f"💡 _Visualizza il saldo e le posizioni con `/crypto`._",
                     parse_mode="Markdown"
                 )
@@ -1900,24 +1916,40 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
             quote = MarketDataService.get_realtime_quote(resolved_sym)
             last_p = quote.get("price") if quote else None
             if not last_p or last_p <= 0:
-                last_p = 100.0 # fallback
-
-            # Calcolo quote se importo in $
-            if unit in ["$", "usd", "euro"]:
-                shares = max(1, int(val_num / last_p))
-            else:
-                shares = max(1, int(val_num))
-
-            # Calcola Bracket automatico (Stop 1.5%, Target 3.0% = 2R)
-            if side == "buy":
-                stop_loss = round(last_p * 0.985, 2)
-                take_profit = round(last_p * 1.03, 2)
-            else:
-                stop_loss = round(last_p * 1.015, 2)
-                take_profit = round(last_p * 0.97, 2)
+                # Prima: prezzo fittizio 100.0 -> stop/target e quantita' completamente sbagliati.
+                await status_order_msg.edit_text(f"⚠️ Prezzo live di {resolved_sym} non disponibile: ordine annullato.")
+                return
 
             if alpaca_service is None:
                 await send_safe_text(update, "Alpaca non configurato.")
+                return
+
+            # "vendi TSLA" con un long aperto = chiudi il long (prima apriva uno short).
+            if action == "vendi":
+                al_pos = alpaca_service._api_request("positions")
+                if isinstance(al_pos, list) and any(p.get("symbol") == resolved_sym and str(p.get("side")).lower() == "long" for p in al_pos):
+                    c_res = alpaca_service.close_position(resolved_sym)
+                    await status_order_msg.edit_text(
+                        f"✅ Posizione LONG {resolved_sym} chiusa a mercato." if isinstance(c_res, dict) and "error" not in c_res
+                        else f"⚠️ Chiusura {resolved_sym} fallita: {c_res.get('error') if isinstance(c_res, dict) else c_res}"
+                    )
+                    return
+
+            # Calcolo quote se importo in $
+            if unit in ["$", "usd", "euro"]:
+                shares = int(val_num / last_p)
+            else:
+                shares = int(val_num)
+            if shares < 1:
+                await status_order_msg.edit_text(f"⚠️ Importo insufficiente per 1 azione di {resolved_sym} (${last_p:.2f}).")
+                return
+
+            sgn = 1 if side == "buy" else -1
+            stop_loss = round(last_p * (1 - sgn * MANUAL_SL_PCT / 100.0), 2)
+            take_profit = round(last_p * (1 + sgn * MANUAL_TP_PCT / 100.0), 2)
+            ok_gate, why_gate = _manual_entry_precheck("ALPACA", resolved_sym, last_p, stop_loss, take_profit, shares, False)
+            if not ok_gate:
+                await status_order_msg.edit_text(f"🚧 Ordine manuale bloccato dal risk manager: {why_gate}")
                 return
             # Invia ordine bracket su Alpaca
             order_res = alpaca_service.place_bracket_order(
@@ -1928,6 +1960,9 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
                 stop_loss_price=stop_loss
             )
 
+            if "error" not in order_res:
+                _register_manual_fill("ALPACA", resolved_sym, "LONG" if side == "buy" else "SHORT",
+                                      last_p, shares * last_p, MANUAL_SL_PCT, MANUAL_TP_PCT)
             if "error" in order_res:
                 await status_order_msg.edit_text(
                     f"⚠️ *Errore rifiuto ordine da Alpaca:*\n`{order_res['error']}`\n\n"
@@ -1942,9 +1977,9 @@ async def _handle_text_message_core(update: Update, context: ContextTypes.DEFAUL
                     f"• *ID Ordine:* `{order_id[:8]}...`\n"
                     f"• *Operazione:* `{side.upper()} x{shares} {resolved_sym}`\n"
                     f"• *Prezzo Stimato:* `${last_p:.2f}`\n"
-                    f"• *Stop Loss Protettivo:* `${stop_loss:.2f}` (-1.5%)\n"
-                    f"• *Take Profit Automatico (2R):* `${take_profit:.2f}` (+3.0%)\n"
-                    f"• *Tipo Ordine:* `Bracket Day Order`\n\n"
+                    f"• *Stop Loss Protettivo:* `${stop_loss:.2f}` (-{MANUAL_SL_PCT:.1f}%)\n"
+                    f"• *Take Profit Automatico:* `${take_profit:.2f}` (+{MANUAL_TP_PCT:.1f}%)\n"
+                    f"• *Tipo Ordine:* `Bracket GTC`\n\n"
                     f"L'operazione è ora registrata e visibile sul tuo conto Alpaca Paper.",
                     parse_mode="Markdown"
                 )
@@ -2688,12 +2723,20 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
         sym_map = {"buy_gld": "GLD", "buy_uso": "USO", "buy_slv": "SLV"}
         chosen_sym = sym_map[data]
         quote = MarketDataService.get_realtime_quote(chosen_sym)
-        curr_p = (quote.get("price") if quote else None) or 100.0
+        curr_p = (quote.get("price") if quote else None) or 0.0
+        if curr_p <= 0:
+            await query.message.reply_text(f"⚠️ Prezzo live di {chosen_sym} non disponibile: ordine annullato.")
+            return
         shares = max(1, int(1000.0 / curr_p)) # ~1,000$ di ordine
         stop_p = round(curr_p * 0.985, 2)
         target_p = round(curr_p * 1.03, 2)
+        ok_gate, why_gate = _manual_entry_precheck("ALPACA", chosen_sym, curr_p, stop_p, target_p, shares, False)
+        if not ok_gate:
+            await query.message.reply_text(f"🚧 Ordine bloccato dal risk manager: {why_gate}")
+            return
         res = alpaca_service.place_bracket_order(chosen_sym, shares, "buy", target_p, stop_p)
         if "error" not in res:
+            _register_manual_fill("ALPACA", chosen_sym, "LONG", curr_p, shares * curr_p, 1.5, 3.0)
             await query.message.reply_text(
                 f"✅ *ORDINE COMMODITY INVIATO SU ALPACA!* 🚀\n"
                 f"• *Strumento:* `{chosen_sym}`\n"
@@ -2713,6 +2756,10 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
             "buy_crypto_sol": "SOL/USD"
         }
         chosen_sym = sym_map[data]
+        if _RISK_CFG.enabled and _RISK_CFG.require_stop:
+            # Ordine market senza stop-loss: vietato dal risk manager (require_stop).
+            await query.message.reply_text("🚧 Ordine bloccato: gli acquisti crypto su Alpaca non hanno stop-loss (RISK_REQUIRE_STOP).")
+            return
         res = alpaca_service.place_crypto_order(symbol=chosen_sym, notional=2500.0, side="buy")
         if "error" not in res:
             await query.message.reply_text(
@@ -2735,8 +2782,18 @@ async def handle_callback_query(update: Update, context: ContextTypes.DEFAULT_TY
             "short_crypto_sol": "SOLUSDT"
         }
         chosen_sym = sym_map[data]
+        tick = bybit_service.get_realtime_tickers([chosen_sym]).get(chosen_sym, {})
+        last_px = float(tick.get("last_price") or 0.0)
+        if last_px <= 0:
+            await query.message.reply_text(f"⚠️ Prezzo live di {chosen_sym} non disponibile: ordine annullato.")
+            return
+        ok_gate, why_gate = _manual_entry_precheck("BYBIT", chosen_sym, last_px, last_px * 1.015, last_px * 0.975, 2500.0, True)
+        if not ok_gate:
+            await query.message.reply_text(f"🚧 Ordine bloccato dal risk manager: {why_gate}")
+            return
         res = bybit_service.place_order(symbol=chosen_sym, side="Sell", notional_usd=2500.0, take_profit_pct=2.5, stop_loss_pct=1.5)
         if "error" not in res:
+            _register_manual_fill("BYBIT", chosen_sym, "SHORT", float(res.get("price") or last_px), 2500.0, 1.5, 2.5)
             await query.message.reply_text(
                 f"🔻 *ORDINE SHORT CRYPTO ESEGUITO SU BYBIT (24/7)!* 📉\n"
                 f"────────────────────────\n"
@@ -3051,8 +3108,21 @@ async def auto_flatten_overnight_job(application, now: Any = None, clock: Option
         if stock_positions:
             close_lbl = str(mkt.get("close_ny") or "")[11:16] or "16:00"
             print(f"🛑 [Auto-Flatten {close_lbl} ET -{mtc:.0f}m] Rilevate {len(stock_positions)} posizioni azionarie. Liquidazione forzata anti-overnight in corso...")
+            failed_closes = []
             for s in stock_positions:
-                alpaca_service.close_position(s)
+                c_res = alpaca_service.close_position(s)
+                if not isinstance(c_res, dict) or "error" in c_res:
+                    failed_closes.append(f"{s}: {c_res.get('error') if isinstance(c_res, dict) else c_res}")
+            if failed_closes:
+                # Una chiusura fallita lascia la posizione aperta overnight: avviso esplicito, non "liquidate".
+                for user_id in get_target_chat_ids():
+                    try:
+                        await application.bot.send_message(
+                            chat_id=user_id,
+                            text="⚠️ AUTO-FLATTEN FALLITO su: " + "; ".join(failed_closes) + ". Chiudere manualmente.",
+                        )
+                    except Exception:
+                        pass
             # Invia notifica di sicurezza
             for user_id in get_target_chat_ids():
                 try:
@@ -3159,18 +3229,26 @@ def _load_peak_pnl_state() -> None:
                         "opened_epoch": float(v.get("opened_epoch", time.time()) or time.time()),
                         "notified_trail_lock": float(v.get("notified_trail_lock", -999.0) or -999.0),
                     }
+                    for extra in ("entry_sl_pct", "entry_tp_pct"):
+                        if v.get(extra) is not None:
+                            cleaned[k][extra] = float(v[extra])
             _PEAK_PNL_STATE = cleaned
     except Exception as e_load:
         print(f"[!] Warning load peak_pnl_state: {e_load}")
+
+
+_STATE_LOCK = threading.RLock()  # job crypto e Alpaca girano in thread diversi e toccano lo stesso stato
 
 
 def _save_peak_pnl_state() -> None:
     path = _get_peak_state_path()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp_path = f"{path}.tmp"
+        with _STATE_LOCK:
+            snapshot = {k: dict(v) for k, v in list(_PEAK_PNL_STATE.items())}
+        tmp_path = f"{path}.{threading.get_ident()}.tmp"
         with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(_PEAK_PNL_STATE, f, indent=2)
+            json.dump(snapshot, f, indent=2)
         os.replace(tmp_path, path)
     except Exception as e_save:
         print(f"[!] Warning save peak_pnl_state: {e_save}")
@@ -3469,7 +3547,8 @@ def _apply_dynamic_ratchet_and_exits(
     peak_state_map: Optional[Dict[str, Dict[str, float]]] = None,
     now_epoch: Optional[float] = None,
     early_be_trigger_pct: float = 0.55,
-    early_be_lock_pct: float = 0.20,
+    # 0.30%: copre fee round-trip taker Bybit (~0.11%) + slippage dello stop-market (prima 0.20% = ~+0.07% netto).
+    early_be_lock_pct: float = 0.30,
     trail_arm_pct: float = 0.85,
     trail_gap_pct: float = 0.45,
     min_sl_step_pct: float = 0.08,
@@ -3478,6 +3557,7 @@ def _apply_dynamic_ratchet_and_exits(
     time_stop_max_pnl_pct: float = 0.25,
     enable_peak_trail: bool = True,
     enable_time_stop: Optional[bool] = None,
+    close_if_stop_through: bool = True,
 ) -> bool:
     """Gestisce Macro Shield, Ratchet Stop dinamico ATR-adattivo (BE >= 0.25%) e chiusure TP/SL con check rigoroso degli errori."""
     stage_rank = {
@@ -3588,6 +3668,47 @@ def _apply_dynamic_ratchet_and_exits(
         return True
 
     levels = compute_atr_ratchet_levels(atr_pct, side_u, entry_price, adaptive_params=adaptive_params)
+    # Le uscite hard del bot usano SL/TP decisi all'ingresso (stessi del bracket sull'exchange), non quelli
+    # ricalcolati ad ogni ciclo dall'ATR corrente (che chiudevano prima dello stop pianificato).
+    if peak_entry.get("entry_sl_pct"):
+        levels = dict(levels)
+        levels["sl_pct"] = float(peak_entry["entry_sl_pct"])
+        if peak_entry.get("entry_tp_pct"):
+            levels["tp_pct"] = float(peak_entry["entry_tp_pct"])
+
+    def _stop_through_price(stop_px: float) -> bool:
+        """True se lo stop desiderato e' gia' stato superato dal prezzo (l'exchange lo rifiuterebbe)."""
+        cp = float(current_price or 0.0)
+        if cp <= 0.0 or stop_px <= 0.0:
+            return False
+        return stop_px >= cp if side_u == "LONG" else stop_px <= cp
+
+    def _close_locked_profit(lock_pct: float, reason: str) -> bool:
+        c_res = close_fn(symbol)
+        if not isinstance(c_res, dict) or "error" in c_res:
+            err_msg = c_res.get("error") if isinstance(c_res, dict) else "invalid_response"
+            print(f"[!] {reason} ({broker}): chiusura {symbol} non eseguita ({err_msg}).")
+            return True
+        stage_map.pop(symbol, None)
+        state_map.pop(state_key, None)
+        try:
+            _risk_closed(broker, unrealized_usd)
+            fees_usd, bars_held = _estimate_exit_fees_and_bars(broker, symbol, notional_usd, bar_minutes=bar_minutes)
+            trade_journal_svc.record_exit(
+                broker=broker, symbol=symbol, exit_price=current_price or entry_price,
+                pnl_usd=unrealized_usd, pnl_pct=pnl_pct, close_reason=reason,
+                fees_usd=fees_usd, bars_held=bars_held,
+            )
+        except Exception as e_j:
+            print(f"[!] Warning journal exit ({broker} {symbol}): {e_j}")
+        notification_events.append((
+            f"🔒 *{reason} ({broker}): PROFITTO PROTETTO A MERCATO*\n"
+            f"────────────────────────\n"
+            f"• *Asset:* `{symbol}` [{side_u}]\n"
+            f"• *Prezzo gia' sotto lo stop desiderato* (`{lock_pct:+.2f}%` vs entry, picco `{peak_pct:+.2f}%`)\n"
+            f"• *PnL Chiusura:* `${unrealized_usd:+.2f}` ({pnl_pct:+.2f}%)"
+        ))
+        return True
 
     trail_handled = False
     if enable_peak_trail and entry_price > 0.0 and peak_pct >= float(trail_arm_pct):
@@ -3612,6 +3733,10 @@ def _apply_dynamic_ratchet_and_exits(
         else:
             step_pct = ((current_sl - target_sl) / entry_price) * 100.0
 
+        if close_if_stop_through and target_sl > 0.0 and sl_improved and _stop_through_price(target_sl):
+            # Tra due poll (2 min) il prezzo e' sceso sotto lo stop del trail: l'exchange rifiuterebbe lo stop
+            # e la posizione resterebbe col vecchio stop restituendo il profitto. Chiudiamo a mercato.
+            return _close_locked_profit(trail_lock_pct, "PEAK_TRAIL_STOP")
         if target_sl > 0.0 and sl_improved and (step_pct >= float(min_sl_step_pct) or curr_stage != "PEAK_TRAIL"):
             sl_res = update_sl_fn(symbol, target_sl)
             if isinstance(sl_res, dict) and "error" not in sl_res:
@@ -3935,6 +4060,7 @@ def _evaluate_and_trade_alpaca_candidate(
     notification_events: List[str],
     df_sym_5m: Any = None,
     minutes_to_close: Optional[float] = None,
+    stop_map: Optional[Dict[str, float]] = None,
 ) -> float:
     """Valuta un titolo USA con regime router multi-engine, allocator Bayesiano e RiskGate.
 
@@ -4092,7 +4218,9 @@ def _evaluate_and_trade_alpaca_candidate(
 
     if not _risk_gate(
         "ALPACA", sym, equity_alpaca,
-        [{"entry_price": float(pp.get("avg_entry_price", 0) or 0), "size": float(pp.get("qty", 0) or 0)} for pp in positions],
+        [{"entry_price": float(pp.get("avg_entry_price", 0) or 0), "size": float(pp.get("qty", 0) or 0),
+          "stop_loss": float((stop_map or {}).get(pp.get("symbol"), 0.0) or 0.0), "side": pp.get("side")}
+         for pp in positions],
         ref_p, stop_p, target_p, shares, notification_events,
     ):
         _log_shadow_rejection(
@@ -4101,17 +4229,19 @@ def _evaluate_and_trade_alpaca_candidate(
         )
         return 0.0
 
+    signal_bar_ts = (df_sym_5m.index[-1] if (df_sym_5m is not None and len(df_sym_5m)) else df_sym_1h.index[-1])
+    idem_id = make_order_link_id(sym, sig_side[0], signal_bar_ts)
     order_res = alpaca_service.place_bracket_order(
         sym, shares, ("buy" if sig_side == "LONG" else "sell"), target_p, stop_p,
         order_type=order_type, limit_price=(limit_price if order_type == "limit" else None),
+        client_order_id=idem_id,
     )
     if not isinstance(order_res, dict) or "error" in order_res:
         return 0.0
 
-    _risk_opened("ALPACA", equity_alpaca)
-    client_oid = str(order_res.get("client_order_id") or order_res.get("id") or make_order_link_id(sym, sig_side[0], df_sym_1h.index[-1]))
-    try:
-        trade_journal_svc.record_entry(
+    client_oid = str(order_res.get("client_order_id") or order_res.get("id") or idem_id)
+    is_pending_limit = order_type == "limit" and str(order_res.get("status") or "new").lower() != "filled"
+    entry_kwargs = dict(
             broker="ALPACA", symbol=sym, side=sig_side, entry_price=ref_p, notional_usd=shares * ref_p,
             context={
                 "macro_bias": eq_bias, "cycle_tempo": tempo_battleplan, "alpha_spy": round(alpha, 2),
@@ -4125,9 +4255,15 @@ def _evaluate_and_trade_alpaca_candidate(
                 "signal_score": best_sig.get("score"),
             },
             client_order_id=client_oid, engine=chosen_engine, context_key=context_key,
-        )
-    except Exception as e_j:
-        print(f"[!] Warning trade journal entry: {e_j}")
+    )
+    if is_pending_limit:
+        with _STATE_LOCK:
+            _PENDING_ENTRIES[f"ALPACA:{sym}"] = {
+                "entry_kwargs": entry_kwargs, "equity": equity_alpaca, "placed_epoch": time.time(),
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+            }
+    else:
+        _register_fill("ALPACA", sym, entry_kwargs, equity_alpaca, sl_pct, tp_pct)
 
     boost_txt = f"\n• *Fondamentali Sentinella:* `{sentinel_data.get('sentiment')}` ({', '.join(sentinel_data.get('reasons', ['Allineato']))})" if sentinel_data.get("reasons") else ""
     tm_txt = _tm_notification_text(tm_res, minutes_to_close)
@@ -4195,13 +4331,27 @@ def _sync_alpaca_risk_and_screening():
         # 3. Gestione posizioni aperte Alpaca (Ratchet Stop Dinamico ATR-Adattivo & Exit Frontier)
         positions = alpaca_service._api_request("positions")
         if not isinstance(positions, list):
-            positions = []
+            # Errore API != nessuna posizione: senza saltare il ciclo si perderebbe lo stato del trail
+            # e si aprirebbero ingressi doppi.
+            print(f"[!] Lettura posizioni Alpaca fallita ({positions}): ciclo saltato (fail-safe).")
+            return notification_events
+        open_orders = alpaca_service.get_open_orders() if hasattr(alpaca_service, "get_open_orders") else []
+        if open_orders is None:
+            print("[!] Lettura ordini aperti Alpaca fallita: ciclo saltato (fail-safe).")
+            return notification_events
+        alpaca_stop_map = alpaca_service.stop_prices_by_symbol(open_orders) if hasattr(alpaca_service, "stop_prices_by_symbol") else {}
 
         current_syms = {p["symbol"] for p in positions}
-        for s in [s for s in _ALPACA_RISK_STAGE if s not in current_syms]:
-            del _ALPACA_RISK_STAGE[s]
-        for k in [k for k in _PEAK_PNL_STATE if k.startswith("ALPACA:") and k.split(":", 1)[1] not in current_syms]:
-            del _PEAK_PNL_STATE[k]
+        alpaca_pending_syms = (
+            alpaca_service.pending_entry_symbols(open_orders, current_syms)
+            if hasattr(alpaca_service, "pending_entry_symbols") else set()
+        )
+        _activate_filled_limits("ALPACA", positions, alpaca_pending_syms)
+        with _STATE_LOCK:
+            for s in [s for s in _ALPACA_RISK_STAGE if s not in current_syms]:
+                del _ALPACA_RISK_STAGE[s]
+            for k in [k for k in _PEAK_PNL_STATE if k.startswith("ALPACA:") and k.split(":", 1)[1] not in current_syms]:
+                del _PEAK_PNL_STATE[k]
 
         adaptive_params = _get_approved_exit_params()
         open_atr_map: Dict[str, float] = {}
@@ -4230,7 +4380,8 @@ def _sync_alpaca_risk_and_screening():
                 side_norm=("LONG" if side == "long" else "SHORT"),
                 entry_price=entry_p,
                 current_price=curr_p,
-                current_sl=0.0,
+                # Stop reale letto dalla gamba stop del bracket (prima: sempre 0.0 -> PATCH ad ogni ciclo).
+                current_sl=float(alpaca_stop_map.get(sym, 0.0) or 0.0),
                 pnl_pct=plpc,
                 unrealized_usd=unrealized,
                 notional_usd=notional_p,
@@ -4253,7 +4404,14 @@ def _sync_alpaca_risk_and_screening():
 
         # 4. Dynamic Capital Exposure & Flexible Position Sizing (Fino al 70% del Capitale)
         acc_info = alpaca_service._api_request("account")
-        equity_alpaca = float(acc_info.get("equity", 100000.0) or 100000.0) if isinstance(acc_info, dict) else 100000.0
+        try:
+            equity_alpaca = float(acc_info.get("equity") or 0.0) if isinstance(acc_info, dict) and "error" not in acc_info else 0.0
+        except (TypeError, ValueError):
+            equity_alpaca = 0.0
+        if equity_alpaca <= 0.0:
+            # Mai dimensionare su un'equity inventata (prima: 100.000 di default su errore API).
+            print(f"[!] Equity Alpaca non disponibile ({acc_info}): ingressi saltati.")
+            return notification_events
 
         _risk_observe("ALPACA", equity_alpaca)
         current_invested_alpaca = sum(abs(float(p.get("market_value", 0.0) or 0.0)) for p in open_positions_active)
@@ -4270,7 +4428,7 @@ def _sync_alpaca_risk_and_screening():
                 print(f"⏱️ [Open Bell Filter] Primi 15 minuti di Wall Street ({mkt_session.get('now_ny', '')[11:16]} ET). Attesa stabilizzazione spread.")
                 return notification_events
 
-            active_syms = {p["symbol"] for p in open_positions_active}
+            active_syms = {p["symbol"] for p in open_positions_active} | set(alpaca_pending_syms)
             universe_equities = ["NVDA", "AAPL", "MSFT", "TSLA", "AMZN", "META", "GOOGL", "AMD"]
             try:
                 bulk_df = yf.download(universe_equities + ["SPY"], period="1mo", interval="1h", progress=False)
@@ -4315,6 +4473,7 @@ def _sync_alpaca_risk_and_screening():
                         notification_events=notification_events,
                         df_sym_5m=stock_5m_dfs.get(sym),
                         minutes_to_close=session_minutes_to_close,
+                        stop_map=alpaca_stop_map,
                     )
                     if spent > 0.0:
                         active_syms.add(sym)
@@ -4389,15 +4548,22 @@ def _risk_observe(broker, equity):
         print(f"[!] Risk observe: {e}")
 
 
+_FEE_RT_PCT = {"BYBIT": 0.12, "ALPACA": 0.02}  # fee+slippage round-trip stimati (% del prezzo)
+
+
 def _risk_gate(broker, sym, equity, positions, entry, stop, tp, qty, notification_events, is_notional=False):
     """Circuit breaker pre-trade (solo ingressi). True = ordine consentito. Mai usato per le uscite."""
     if not _RISK_CFG.enabled:
         return True
     try:
-        ok, reason = risk_limits.check_entry(_RISK_CFG, _RISK_STATE, broker, equity, positions, entry, stop, tp, qty, None, is_notional)
+        ok, reason = risk_limits.check_entry(
+            _RISK_CFG, _RISK_STATE, broker, equity, positions, entry, stop, tp, qty, None, is_notional,
+            fee_rt_pct=_FEE_RT_PCT.get(str(broker).upper(), 0.0),
+        )
     except Exception as e:
-        print(f"[!] Risk check errore ({e}): ingresso consentito (fail-open).")
-        return True
+        # Fail-closed: se il controllo di rischio non gira, nessun nuovo ingresso (le uscite non passano di qui).
+        print(f"[!] Risk check errore ({e}): ingresso BLOCCATO (fail-closed).")
+        return False
     if ok:
         return True
     print(f"🚧 [Risk Circuit Breaker {broker}] {sym}: ingresso bloccato -> {reason}")
@@ -4438,13 +4604,145 @@ def _risk_closed(broker, pnl):
         print(f"[!] Risk record_close: {e}")
 
 
-def _has_open_position(b_sym) -> bool:
-    """Race guard: rilegge le posizioni Bybit prima di aprire. In caso di errore di lettura, blocca (fail-safe)."""
+MANUAL_SL_PCT = 1.2   # ordini manuali: stop 1.2% / target 3.0% (2.5R lordo, ~2.3R netto fee)
+MANUAL_TP_PCT = 3.0
+
+
+def _manual_entry_precheck(broker: str, symbol: str, entry: float, stop: Optional[float], tp: Optional[float],
+                           qty_or_notional: float, is_notional: bool) -> Tuple[bool, str]:
+    """Gli ordini manuali da Telegram passano dallo stesso circuit breaker degli ordini automatici."""
+    broker_u = broker.upper()
     try:
-        return any(p.get("symbol") == b_sym for p in bybit_service.get_open_positions([b_sym]))
+        if broker_u == "BYBIT":
+            wallet = bybit_service.get_wallet_summary()
+            equity = float(wallet.get("total_equity") or 0.0) if isinstance(wallet, dict) and "error" not in wallet else 0.0
+            positions = _bybit_positions_or_none()
+            if positions is None:
+                return False, "DATA: posizioni Bybit non leggibili"
+            pos_list = [{"entry_price": p.get("entry_price"), "size": p.get("size"), "stop_loss": p.get("stop_loss"),
+                         "side": p.get("side")} for p in positions]
+        else:
+            if alpaca_service is None:
+                return False, "Alpaca non configurato"
+            acc = alpaca_service._api_request("account")
+            equity = float(acc.get("equity") or 0.0) if isinstance(acc, dict) and "error" not in acc else 0.0
+            positions = alpaca_service._api_request("positions")
+            if not isinstance(positions, list):
+                return False, "DATA: posizioni Alpaca non leggibili"
+            pos_list = [{"entry_price": float(p.get("avg_entry_price", 0) or 0), "size": float(p.get("qty", 0) or 0),
+                         "side": p.get("side")} for p in positions]
     except Exception as e:
-        print(f"[!] Race guard: lettura posizioni fallita per {b_sym}: {e}. Ordine saltato.")
+        return False, f"DATA: {e}"
+    if equity <= 0:
+        return False, "DATA: equity non disponibile"
+    events: List[str] = []
+    ok = _risk_gate(broker_u, symbol, equity, pos_list, entry, stop, tp, qty_or_notional, events, is_notional=is_notional)
+    if ok:
+        return True, ""
+    return False, (events[0] if events else "bloccato dal risk circuit breaker")
+
+
+def _register_manual_fill(broker: str, symbol: str, side: str, entry: float, notional: float,
+                          sl_pct: float, tp_pct: float) -> None:
+    """Gli ordini manuali entrano in RiskState e journal come quelli automatici (engine MANUAL)."""
+    try:
+        equity = 0.0
+        _register_fill(broker.upper(), symbol, dict(
+            broker=broker.upper(), symbol=symbol, side=side.upper(), entry_price=float(entry),
+            notional_usd=float(notional), context={"engine": "MANUAL", "sl_pct": sl_pct, "tp_pct": tp_pct},
+            client_order_id=None, engine="MANUAL",
+        ), equity, sl_pct, tp_pct)
+    except Exception as e:
+        print(f"[!] Warning registrazione ordine manuale: {e}")
+
+
+def _bybit_symbol_from_text(resolved_sym: str) -> str:
+    """Mappa un ticker testuale (BTC, BITCOIN, ETH/USD...) sul perpetual Bybit USDT."""
+    r = str(resolved_sym or "").upper()
+    for key, sym in (("BTC", "BTCUSDT"), ("BITCOIN", "BTCUSDT"), ("ETH", "ETHUSDT"), ("ETHEREUM", "ETHUSDT"),
+                     ("SOL", "SOLUSDT"), ("SOLANA", "SOLUSDT"), ("LINK", "LINKUSDT"), ("AVAX", "AVAXUSDT"),
+                     ("XRP", "XRPUSDT"), ("DOGE", "DOGEUSDT")):
+        if key in r:
+            return sym
+    return f"{r.replace('/', '').replace('USD', '')}USDT"
+
+
+_PENDING_ENTRIES: Dict[str, Dict[str, Any]] = {}  # {"BROKER:SYMBOL": info ordine limit non ancora eseguito}
+
+
+def _register_fill(broker: str, b_sym: str, entry_kwargs: Dict[str, Any], equity: float, sl_pct: float, tp_pct: float,
+                   fill_price: Optional[float] = None) -> None:
+    """Registra un ingresso eseguito: RiskState, journal e SL/TP d'ingresso usati dal monitor delle uscite."""
+    _risk_opened(broker, equity)
+    with _STATE_LOCK:
+        st = _PEAK_PNL_STATE.setdefault(f"{broker}:{b_sym}", {
+            "peak": 0.0, "opened_epoch": time.time(), "notified_trail_lock": -999.0,
+        })
+        st["entry_sl_pct"] = float(sl_pct)
+        st["entry_tp_pct"] = float(tp_pct)
+    try:
+        kw = dict(entry_kwargs)
+        if fill_price and fill_price > 0:
+            kw["entry_price"] = float(fill_price)
+        trade_journal_svc.record_entry(**kw)
+    except Exception as e_j:
+        print(f"[!] Warning trade journal entry: {e_j}")
+
+
+def _activate_filled_limits(broker: str, positions: List[Dict[str, Any]], pending_syms: set) -> None:
+    """Limit piazzati nei cicli precedenti: se ora c'e' la posizione -> registra il fill; se l'ordine non
+    esiste piu' e non c'e' posizione (cancellato/scaduto) -> dimentica."""
+    pos_by_sym = {p.get("symbol"): p for p in positions}
+    prefix = f"{broker}:"
+    with _STATE_LOCK:
+        items = [(k, v) for k, v in _PENDING_ENTRIES.items() if k.startswith(prefix)]
+    for key, info in items:
+        sym = key[len(prefix):]
+        if sym in pos_by_sym:
+            with _STATE_LOCK:
+                _PENDING_ENTRIES.pop(key, None)
+            pos = pos_by_sym[sym]
+            fill_px = float(pos.get("entry_price") or pos.get("avg_entry_price") or 0.0)
+            _register_fill(broker, sym, info["entry_kwargs"], info["equity"], info["sl_pct"], info["tp_pct"],
+                           fill_price=fill_px)
+        elif sym not in pending_syms or (time.time() - float(info.get("placed_epoch", 0))) > 6 * 3600:
+            with _STATE_LOCK:
+                _PENDING_ENTRIES.pop(key, None)
+
+
+def _bybit_positions_or_none() -> Optional[List[Dict[str, Any]]]:
+    """Posizioni Bybit, oppure None se la lettura fallisce (un errore API NON equivale a 'nessuna posizione')."""
+    try:
+        return bybit_service.get_open_positions(strict=True)
+    except Exception as e:
+        print(f"[!] Lettura posizioni Bybit fallita: {e}. Ciclo saltato (fail-safe).")
+        return None
+
+
+def _bybit_pending_entry_symbols_or_none() -> Optional[set]:
+    """Simboli con ordini di ingresso pendenti, oppure None se la lettura fallisce."""
+    fn = getattr(bybit_service, "get_pending_entry_symbols", None)
+    if fn is None:
+        return set()
+    try:
+        return set(fn())
+    except Exception as e:
+        print(f"[!] Lettura ordini pendenti Bybit fallita: {e}. Ingressi saltati (fail-safe).")
+        return None
+
+
+def _has_open_position(b_sym) -> bool:
+    """Race guard: rilegge posizioni E ordini di ingresso pendenti prima di aprire.
+    In caso di errore di lettura blocca (fail-safe)."""
+    positions = _bybit_positions_or_none()
+    if positions is None:
         return True
+    if any(p.get("symbol") == b_sym for p in positions):
+        return True
+    pending = _bybit_pending_entry_symbols_or_none()
+    if pending is None:
+        return True
+    return b_sym in pending
 
 
 def _collect_bybit_signals(
@@ -4662,7 +4960,8 @@ def _evaluate_and_trade_bybit_candidate(
 
     if not _risk_gate(
         "BYBIT", b_sym, bybit_equity,
-        [{"entry_price": bp.get("entry_price"), "size": bp.get("size"), "stop_loss": bp.get("stop_loss")} for bp in bybit_positions],
+        [{"entry_price": bp.get("entry_price"), "size": bp.get("size"), "stop_loss": bp.get("stop_loss"),
+          "side": bp.get("side")} for bp in bybit_positions],
         ref_p, sl_p, tp_p, eff_notional, notification_events, is_notional=True,
     ):
         _log_shadow_rejection(
@@ -4682,12 +4981,8 @@ def _evaluate_and_trade_bybit_candidate(
         return 0.0
 
     is_pending_limit = is_limit and str(order_res.get("order_status") or "New") != "Filled"
-    if not is_pending_limit:
-        _risk_opened("BYBIT", bybit_equity)
     fill_p = float(order_res.get("price") or ref_p)
-    if not is_pending_limit:
-        try:
-            trade_journal_svc.record_entry(
+    entry_kwargs = dict(
                 broker="BYBIT", symbol=b_sym, side=sig_side, entry_price=fill_p, notional_usd=eff_notional,
                 context={
                     "macro_bias": macro_bias, "cycle_tempo": cycle_data.get("tempo_battleplan", ""),
@@ -4701,9 +4996,17 @@ def _evaluate_and_trade_bybit_candidate(
                     **_tm_journal_fields(tm_res), "signal_score": best_sig.get("score"),
                 },
                 client_order_id=link_id, engine=chosen_engine, context_key=context_key,
-            )
-        except Exception as e_j:
-            print(f"[!] Warning trade journal entry: {e_j}")
+    )
+    if is_pending_limit:
+        # Il limit puo' riempirsi nei cicli successivi: journal e RiskState vengono aggiornati al fill
+        # (_activate_filled_bybit_limits), non adesso e non mai (prima: trade eseguiti ma invisibili al rischio).
+        with _STATE_LOCK:
+            _PENDING_ENTRIES[f"BYBIT:{b_sym}"] = {
+                "entry_kwargs": entry_kwargs, "equity": bybit_equity, "placed_epoch": time.time(),
+                "sl_pct": sl_pct, "tp_pct": tp_pct,
+            }
+    else:
+        _register_fill("BYBIT", b_sym, entry_kwargs, bybit_equity, sl_pct, tp_pct)
 
     boost_txt = f"\n• *Sentinella Macro/News:* `{sentinel_data.get('sentiment')}` ({', '.join(sentinel_data.get('reasons', ['Allineato']))})" if sentinel_data.get("reasons") else ""
     tm_txt = _tm_notification_text(tm_res, None)
@@ -4777,12 +5080,15 @@ def _sync_crypto_risk_and_screening():
             bybit_service.cancel_stale_limit_orders(max_age_hours=2.0)
         except Exception:
             pass
-        bybit_positions = bybit_service.get_open_positions()
+        bybit_positions = _bybit_positions_or_none()
+        if bybit_positions is None:
+            return notification_events
         current_symbols = {bp["symbol"] for bp in bybit_positions}
-        for s in [s for s in _POSITION_RISK_STAGE if s not in current_symbols]:
-            del _POSITION_RISK_STAGE[s]
-        for k in [k for k in _PEAK_PNL_STATE if k.startswith("BYBIT:") and k.split(":", 1)[1] not in current_symbols]:
-            del _PEAK_PNL_STATE[k]
+        with _STATE_LOCK:
+            for s in [s for s in _POSITION_RISK_STAGE if s not in current_symbols]:
+                del _POSITION_RISK_STAGE[s]
+            for k in [k for k in _PEAK_PNL_STATE if k.startswith("BYBIT:") and k.split(":", 1)[1] not in current_symbols]:
+                del _PEAK_PNL_STATE[k]
 
         adaptive_params = _get_approved_exit_params()
         for bp in bybit_positions:
@@ -4791,7 +5097,9 @@ def _sync_crypto_risk_and_screening():
             unrealized = float(bp.get("unrealized_pnl", 0.0) or 0.0)
             bside = str(bp.get("side", "BUY")).upper()
             entry_p = float(bp.get("entry_price", 0.0) or 0.0)
-            curr_p = float(bp.get("current_price", 0.0) or entry_p)
+            # get_open_positions restituisce 'mark_price' (non 'current_price'): prima l'uscita veniva
+            # registrata sempre al prezzo d'ingresso.
+            curr_p = float(bp.get("mark_price", 0.0) or bp.get("current_price", 0.0) or entry_p)
             curr_sl = float(bp.get("stop_loss", 0.0) or 0.0)
             notional_p = abs(float(bp.get("position_value") or (float(bp.get("size", 0.0) or 0.0) * entry_p)))
 
@@ -4823,11 +5131,22 @@ def _sync_crypto_risk_and_screening():
 
         # 3. Dynamic Capital Exposure & Flexible Position Sizing (Fino al 70% del Capitale Bybit)
         wallet = bybit_service.get_wallet_summary()
-        bybit_equity = float(wallet.get("total_equity", 160000.0) or 160000.0)
+        try:
+            bybit_equity = float(wallet.get("total_equity") or 0.0) if isinstance(wallet, dict) and "error" not in wallet else 0.0
+        except (TypeError, ValueError):
+            bybit_equity = 0.0
+        if bybit_equity <= 0.0:
+            # Mai dimensionare su un'equity inventata (prima: 160.000 di default su errore API).
+            print(f"[!] Equity Bybit non disponibile ({wallet.get('error') if isinstance(wallet, dict) else wallet}): ingressi saltati.")
+            return notification_events
 
         _risk_observe("BYBIT", bybit_equity)
-        bybit_positions = bybit_service.get_open_positions()
-        active_bybit_syms = {bp["symbol"] for bp in bybit_positions}
+        bybit_positions = _bybit_positions_or_none()
+        pending_syms = _bybit_pending_entry_symbols_or_none()
+        if bybit_positions is None or pending_syms is None:
+            return notification_events
+        _activate_filled_limits("BYBIT", bybit_positions, pending_syms)
+        active_bybit_syms = {bp["symbol"] for bp in bybit_positions} | set(pending_syms)
 
         current_invested_bybit = sum(float(bp.get("size", 0.0) or 0.0) * float(bp.get("entry_price", 0.0) or 0.0) for bp in bybit_positions)
         max_allowed_exposure_bybit = bybit_equity * 0.70

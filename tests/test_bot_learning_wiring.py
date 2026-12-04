@@ -168,7 +168,7 @@ class TestBotLearningWiring(unittest.TestCase):
 
         mock_close = MagicMock(return_value={"ok": True})
 
-        # 1) A +0.58% -> scatta EARLY_BE (+0.20% = 100.20 su entry 100)
+        # 1) A +0.58% -> scatta EARLY_BE (+0.30% = 100.30 su entry 100: copre fee round-trip + slippage)
         closed = telegram_bot._apply_dynamic_ratchet_and_exits(
             broker="BYBIT",
             symbol="SOLUSDT",
@@ -192,7 +192,7 @@ class TestBotLearningWiring(unittest.TestCase):
         )
         self.assertFalse(closed)
         self.assertEqual(stage_map["SOLUSDT"], "EARLY_BE")
-        self.assertAlmostEqual(sl_updates[-1][1], 100.20, places=4)
+        self.assertAlmostEqual(sl_updates[-1][1], 100.30, places=4)
         self.assertEqual(len(notifications), 1)
 
         # 2) A +0.85% -> scatta PEAK_TRAIL (0.85 - 0.45 = +0.40% -> 100.40)
@@ -202,7 +202,7 @@ class TestBotLearningWiring(unittest.TestCase):
             side_norm="LONG",
             entry_price=100.0,
             current_price=100.85,
-            current_sl=100.20,
+            current_sl=100.30,
             pnl_pct=0.85,
             unrealized_usd=8.5,
             notional_usd=1000.0,

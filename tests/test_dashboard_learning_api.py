@@ -138,7 +138,7 @@ class TestDashboardLearningAPI(unittest.TestCase):
                     shadow_id, broker, symbol, side, engine, context_key, reject_reason,
                     signal_price, sl_pct, tp_pct, created_at, evaluated_at, status,
                     virtual_pnl_pct, virtual_r, mfe_pct, mae_pct, hit_outcome
-                ) VALUES (?, 'BYBIT', 'ETHUSDT', 'SHORT', 'LIQUIDITY_SWEEP_MR', ?, 'CVD_SHIELD',
+                ) VALUES (?, 'BYBIT', 'ETHUSDT', 'SHORT', 'LIQUIDITY_SWEEP_MR', ?, 'SENTINEL_SHIELD',
                           2000.0, 1.2, 3.6, ?, ?, 'EVALUATED', 2.4, 2.0, 2.8, -0.3, 'TP')
                 """,
                 ("SH_1", ck_mr, (now_dt - timedelta(hours=4)).isoformat(), now_dt.isoformat()),
@@ -197,7 +197,7 @@ class TestDashboardLearningAPI(unittest.TestCase):
         self.assertEqual(sh["missed_alpha_count"], 1)
         self.assertEqual(sh["saved_capital_count"], 1)
         self.assertAlmostEqual(sh["win_rate_pct"], 50.0, places=1)
-        self.assertEqual(sh["reason_counts"].get("CVD_SHIELD"), 1)
+        self.assertEqual(sh["reason_counts"].get("SENTINEL_SHIELD"), 1)
         self.assertEqual(sh["timemachine_blocked_count"], 0)
         self.assertEqual(len(learning["recent_shadows"]), 3)
 

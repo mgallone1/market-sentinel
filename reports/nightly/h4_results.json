@@ -1,0 +1,554 @@
+{
+ "_meta": {
+  "source": "Binance Vision USD-M perp 1h (funding reale) + Binance spot 1h, open time",
+  "symbols": [
+   "BTCUSDT",
+   "ETHUSDT",
+   "SOLUSDT",
+   "XRPUSDT",
+   "DOGEUSDT"
+  ],
+  "windows": {
+   "selection": [
+    "2023-10-01",
+    "2025-06-30 23:00"
+   ],
+   "holdout": [
+    "2025-07-01",
+    "2026-11-30 23:00"
+   ]
+  },
+  "rf_in_gates": "zero (capitale del carry non investito in T-bill): eccesso = rendimento grezzo",
+  "benchmark": "BTC spot buy & hold (Binance), stessi giorni",
+  "double_cost": "run_carry rieseguito con taker/maker fee e slippage x2 su entrambe le gambe",
+  "annualization_note": "evaluate usa 252 giorni/anno su serie crypto a 365 giorni (anni contati come giorni/252: cagr di evaluate sottostimato in modulo; cagr_calendar e' quello di calendario)",
+  "var_sr_trials": 0.00021652459637483087
+ },
+ "data_quality": {
+  "BTCUSDT": {
+   "perp_bars": 27768,
+   "spot_bars": 27768,
+   "expected_bars": 27768,
+   "common_bars": 27768,
+   "funding_events": 3471,
+   "months_without_funding": [],
+   "funding_gap_hours_counts": {
+    "8": 3470
+   },
+   "first_bar": "2023-10-01 00:00:00+00:00",
+   "last_bar": "2026-11-30 23:00:00+00:00"
+  },
+  "ETHUSDT": {
+   "perp_bars": 27768,
+   "spot_bars": 27768,
+   "expected_bars": 27768,
+   "common_bars": 27768,
+   "funding_events": 3471,
+   "months_without_funding": [],
+   "funding_gap_hours_counts": {
+    "8": 3470
+   },
+   "first_bar": "2023-10-01 00:00:00+00:00",
+   "last_bar": "2026-11-30 23:00:00+00:00"
+  },
+  "SOLUSDT": {
+   "perp_bars": 27768,
+   "spot_bars": 27768,
+   "expected_bars": 27768,
+   "common_bars": 27768,
+   "funding_events": 3471,
+   "months_without_funding": [],
+   "funding_gap_hours_counts": {
+    "8": 3470
+   },
+   "first_bar": "2023-10-01 00:00:00+00:00",
+   "last_bar": "2026-11-30 23:00:00+00:00"
+  },
+  "XRPUSDT": {
+   "perp_bars": 27768,
+   "spot_bars": 27768,
+   "expected_bars": 27768,
+   "common_bars": 27768,
+   "funding_events": 3471,
+   "months_without_funding": [],
+   "funding_gap_hours_counts": {
+    "8": 3470
+   },
+   "first_bar": "2023-10-01 00:00:00+00:00",
+   "last_bar": "2026-11-30 23:00:00+00:00"
+  },
+  "DOGEUSDT": {
+   "perp_bars": 27768,
+   "spot_bars": 27768,
+   "expected_bars": 27768,
+   "common_bars": 27768,
+   "funding_events": 3471,
+   "months_without_funding": [],
+   "funding_gap_hours_counts": {
+    "8": 3470
+   },
+   "first_bar": "2023-10-01 00:00:00+00:00",
+   "last_bar": "2026-11-30 23:00:00+00:00"
+  }
+ },
+ "funding_apr_real": {
+  "selection": {
+   "BTCUSDT": 0.09837999770590154,
+   "ETHUSDT": 0.10790729350896643,
+   "SOLUSDT": 0.09498686117117706,
+   "XRPUSDT": 0.11256220242451909,
+   "DOGEUSDT": 0.11233524676882949
+  },
+  "holdout": {
+   "BTCUSDT": 0.042643737577025186,
+   "ETHUSDT": 0.03244536288150592,
+   "SOLUSDT": 0.0009767697610811674,
+   "XRPUSDT": 0.019885837773308664,
+   "DOGEUSDT": 0.03902824738315502
+  }
+ },
+ "estimated_funding_reference_A_taker": {
+  "train": {
+   "funding": 16119.7802617723,
+   "basis": 162.85248699651578,
+   "fees": 2024.9598279449035,
+   "net": 14257.672920823916,
+   "n_trades": 41.0,
+   "CAGR": 0.07916840095838196,
+   "sharpe": 7.930367812118125,
+   "max_drawdown": -0.005367967425794151,
+   "time_in_market": 0.44778299426186746,
+   "total_return_pct": 14.257672920823916
+  },
+  "holdout": {
+   "funding": 757.9876463237586,
+   "basis": 91.54415172339557,
+   "fees": 861.3725707998187,
+   "net": -11.84077275266451,
+   "n_trades": 21.0,
+   "CAGR": -8.349933697815448e-05,
+   "sharpe": -0.0396949814003924,
+   "max_drawdown": -0.0029620499213663942,
+   "time_in_market": 0.12715572715572715,
+   "total_return_pct": -0.01184077275266926
+  }
+ },
+ "H4a_funding_carry_real_exit3": {
+  "params": {
+   "entry_apr": 0.1,
+   "exit_apr": 0.03,
+   "n_prints": 9,
+   "leg_frac": 0.5,
+   "allow_reverse": false,
+   "entry_mode": "taker",
+   "perp_cost": "binance_perp",
+   "spot_cost": "crypto_spot"
+  },
+  "selection": {
+   "total_return": 0.1298610208718478,
+   "cagr_calendar": 0.07228660853292834,
+   "sharpe_daily_365": 8.56050431433034,
+   "sharpe_daily_252": 7.106328975808584,
+   "max_drawdown": -0.0026683960407624108,
+   "time_in_market": 0.5616066770996347,
+   "n_trades": 31,
+   "decomposition_per_100k": {
+    "funding": 14354.434058819252,
+    "basis": 155.22251835577444,
+    "fees": 1523.5544899902325,
+    "net": 12986.102087184794
+   },
+   "funding_share_of_gross": 0.9893021232080742,
+   "per_symbol": {
+    "BTCUSDT": {
+     "net": 10280.298532014898,
+     "funding": 11098.583329048084,
+     "basis": 123.2457816142613,
+     "fees": 941.5305786474462,
+     "trades": 4,
+     "time_in_market": 0.596244131455399
+    },
+    "ETHUSDT": {
+     "net": 11065.881561997454,
+     "funding": 12128.644422639967,
+     "basis": 70.04268353098827,
+     "fees": 1132.8055441735023,
+     "trades": 5,
+     "time_in_market": 0.6191966614501826
+    },
+    "SOLUSDT": {
+     "net": 17368.803840015444,
+     "funding": 19125.88937252386,
+     "basis": 261.0610571118929,
+     "fees": 2018.146589620308,
+     "trades": 8,
+     "time_in_market": 0.47104851330203446
+    },
+    "XRPUSDT": {
+     "net": 11945.226072436024,
+     "funding": 13146.18418950085,
+     "basis": 132.9879476911224,
+     "fees": 1333.9460647559463,
+     "trades": 5,
+     "time_in_market": 0.5978090766823161
+    },
+    "DOGEUSDT": {
+     "net": 14270.300429460149,
+     "funding": 16272.8689803835,
+     "basis": 188.77512183060725,
+     "fees": 2191.3436727539593,
+     "trades": 9,
+     "time_in_market": 0.523735002608242
+    }
+   },
+   "n_days": 639,
+   "gate_net_positive": true,
+   "double_cost_total_return": 0.11441436999184651,
+   "evaluate_informative": {
+    "excess_sharpe": 7.106328975808584,
+    "cagr": 0.04932803938463581,
+    "excess_ann": 0.048177517840285886,
+    "maxdd": -0.002225492210756519,
+    "p_mean_excess_gt_0": 1.0,
+    "dsr": 1.0,
+    "n_trials": 118,
+    "benchmark_excess_sharpe": {
+     "BTC_buy_hold": 1.5145456572619744
+    },
+    "subperiods_excess_ann": {
+     "2023-10-01..2024-04-30": 0.10508981083973792,
+     "2024-05-01..2024-11-29": 0.019661944580937004,
+     "2024-11-30..2025-06-30": 0.01978079810018273
+    },
+    "double_cost_excess_ann": 0.04275171181399512,
+    "gates": {
+     "1_net_positive": true,
+     "2a_bootstrap_p_ge_95": true,
+     "2b_dsr_ge_95": true,
+     "3a_sharpe_ge_benchmark": true,
+     "3b_maxdd_le_25": true,
+     "4a_subperiods_2of3": true,
+     "4b_double_cost_positive": true
+    },
+    "passes_all": true,
+    "n_days": 639,
+    "window": [
+     "2023-10-01",
+     "2025-06-30"
+    ]
+   },
+   "tbill_info": {
+    "excess_vs_tbill_ann": 0.0003013990400226199,
+    "excess_vs_tbill_sharpe": 0.04484697689665795,
+    "tbill_ann": 0.04787611880026326
+   }
+  },
+  "holdout_opened": true,
+  "holdout": {
+   "total_return": -0.0019593640301861504,
+   "cagr_calendar": -0.0013820891556215464,
+   "sharpe_daily_365": -0.8300656081172346,
+   "sharpe_daily_252": -0.6890435466420612,
+   "max_drawdown": -0.004824843688024716,
+   "time_in_market": 0.18236808236808238,
+   "n_trades": 31,
+   "decomposition_per_100k": {
+    "funding": 951.4922763484689,
+    "basis": 80.79115555250408,
+    "fees": 1228.2198349195867,
+    "net": -195.93640301861365
+   },
+   "funding_share_of_gross": 0.9217354913817366,
+   "per_symbol": {
+    "BTCUSDT": {
+     "net": 329.47037889185003,
+     "funding": 1059.0252221756925,
+     "basis": 48.54508499594213,
+     "fees": 778.0999282797846,
+     "trades": 4,
+     "time_in_market": 0.20527670527670527
+    },
+    "ETHUSDT": {
+     "net": -198.16895124836032,
+     "funding": 566.7992093939544,
+     "basis": 39.56088175009208,
+     "fees": 804.5290423924068,
+     "trades": 4,
+     "time_in_market": 0.10746460746460747
+    },
+    "SOLUSDT": {
+     "net": -650.064782714904,
+     "funding": 588.1308969911371,
+     "basis": 171.33971114781423,
+     "fees": 1409.5353908538552,
+     "trades": 7,
+     "time_in_market": 0.1274131274131274
+    },
+    "XRPUSDT": {
+     "net": -128.93480613196607,
+     "funding": 1142.3596535038037,
+     "basis": 76.71203609692961,
+     "fees": 1348.0064957326992,
+     "trades": 7,
+     "time_in_market": 0.21171171171171171
+    },
+    "DOGEUSDT": {
+     "net": -331.9838538896878,
+     "funding": 1401.1463996777566,
+     "basis": 67.79806377174229,
+     "fees": 1800.9283173391866,
+     "trades": 9,
+     "time_in_market": 0.25997425997426
+    }
+   },
+   "n_days": 518,
+   "evaluate": {
+    "excess_sharpe": -0.6890435466420612,
+    "cagr": -0.0009536841352908443,
+    "excess_ann": -0.0009531823321107067,
+    "maxdd": -0.004783297709066825,
+    "p_mean_excess_gt_0": 0.201,
+    "dsr": 0.0287701007750345,
+    "n_trials": 118,
+    "benchmark_excess_sharpe": {
+     "BTC_buy_hold": -0.6467925147223108
+    },
+    "subperiods_excess_ann": {
+     "2025-07-01..2025-12-20": 0.0011721504226258359,
+     "2025-12-21..2026-06-11": -0.0014822228486915106,
+     "2026-06-12..2026-11-30": -0.0025587553390929323
+    },
+    "double_cost_excess_ann": -0.006926675222837421,
+    "gates": {
+     "1_net_positive": false,
+     "2a_bootstrap_p_ge_95": false,
+     "2b_dsr_ge_95": false,
+     "3a_sharpe_ge_benchmark": false,
+     "3b_maxdd_le_25": true,
+     "4a_subperiods_2of3": false,
+     "4b_double_cost_positive": false
+    },
+    "passes_all": false,
+    "n_days": 518,
+    "window": [
+     "2025-07-01",
+     "2026-11-30"
+    ]
+   },
+   "tbill_info": {
+    "excess_vs_tbill_ann": -0.03887364572106184,
+    "excess_vs_tbill_sharpe": -28.18739416609718,
+    "tbill_ann": 0.03792046338895112
+   }
+  }
+ },
+ "H4b_funding_carry_real_exit0": {
+  "params": {
+   "entry_apr": 0.1,
+   "exit_apr": 0.0,
+   "n_prints": 9,
+   "leg_frac": 0.5,
+   "allow_reverse": false,
+   "entry_mode": "taker",
+   "perp_cost": "binance_perp",
+   "spot_cost": "crypto_spot"
+  },
+  "selection": {
+   "total_return": 0.1638966004526583,
+   "cagr_calendar": 0.09063361753267718,
+   "sharpe_daily_365": 9.689442517140389,
+   "sharpe_daily_252": 8.043138432791467,
+   "max_drawdown": -0.0024988590975415503,
+   "time_in_market": 0.6576682316118936,
+   "n_trades": 21,
+   "decomposition_per_100k": {
+    "funding": 17469.47372442683,
+    "basis": 74.2511165754889,
+    "fees": 1154.064795736528,
+    "net": 16389.66004526579
+   },
+   "funding_share_of_gross": 0.9957676538335832,
+   "per_symbol": {
+    "BTCUSDT": {
+     "net": 12050.700414768027,
+     "funding": 12524.198353840104,
+     "basis": 60.86410143735826,
+     "fees": 534.3620405094348,
+     "trades": 2,
+     "time_in_market": 0.6739697443922796
+    },
+    "ETHUSDT": {
+     "net": 12907.614295588512,
+     "funding": 13562.589472734013,
+     "basis": 36.873158634149036,
+     "fees": 691.8483357796501,
+     "trades": 3,
+     "time_in_market": 0.6979003651538863
+    },
+    "SOLUSDT": {
+     "net": 29164.567652271126,
+     "funding": 30491.255846935288,
+     "basis": 247.59249611183878,
+     "fees": 1574.2806907759996,
+     "trades": 5,
+     "time_in_market": 0.5915492957746479
+    },
+    "XRPUSDT": {
+     "net": 12733.10366789947,
+     "funding": 13815.906211270138,
+     "basis": -104.35691766521622,
+     "fees": 978.4456257054528,
+     "trades": 3,
+     "time_in_market": 0.7401538862806468
+    },
+    "DOGEUSDT": {
+     "net": 15092.314195801817,
+     "funding": 16953.4187373546,
+     "basis": 130.28274435931456,
+     "fees": 1991.387285912102,
+     "trades": 8,
+     "time_in_market": 0.5847678664580073
+    }
+   },
+   "n_days": 639,
+   "gate_net_positive": true,
+   "double_cost_total_return": 0.15227727689395,
+   "evaluate_informative": {
+    "excess_sharpe": 8.043138432791467,
+    "cagr": 0.06168189452355177,
+    "excess_ann": 0.05988909736031185,
+    "maxdd": -0.00201978597451824,
+    "p_mean_excess_gt_0": 1.0,
+    "dsr": 1.0,
+    "n_trials": 118,
+    "benchmark_excess_sharpe": {
+     "BTC_buy_hold": 1.5145456572619744
+    },
+    "subperiods_excess_ann": {
+     "2023-10-01..2024-04-30": 0.12218752105146162,
+     "2024-05-01..2024-11-29": 0.037001276263022305,
+     "2024-11-30..2025-06-30": 0.020478494766451645
+    },
+    "double_cost_excess_ann": 0.05593480178077955,
+    "gates": {
+     "1_net_positive": true,
+     "2a_bootstrap_p_ge_95": true,
+     "2b_dsr_ge_95": true,
+     "3a_sharpe_ge_benchmark": true,
+     "3b_maxdd_le_25": true,
+     "4a_subperiods_2of3": true,
+     "4b_double_cost_positive": true
+    },
+    "passes_all": true,
+    "n_days": 639,
+    "window": [
+     "2023-10-01",
+     "2025-06-30"
+    ]
+   },
+   "tbill_info": {
+    "excess_vs_tbill_ann": 0.012012978560048597,
+    "excess_vs_tbill_sharpe": 1.6306439992845796,
+    "tbill_ann": 0.04787611880026326
+   }
+  },
+  "holdout_opened": true,
+  "holdout": {
+   "total_return": 0.0045223325854319985,
+   "cagr_calendar": 0.0031869029756068645,
+   "sharpe_daily_365": 1.896103417227715,
+   "sharpe_daily_252": 1.5739572272602829,
+   "max_drawdown": -0.0036482999370266445,
+   "time_in_market": 0.2611164736164736,
+   "n_trades": 22,
+   "decomposition_per_100k": {
+    "funding": 1252.5586930718193,
+    "basis": 68.54608766564058,
+    "fees": 868.8715221942675,
+    "net": 452.2332585431924
+   },
+   "funding_share_of_gross": 0.9481145714820765,
+   "per_symbol": {
+    "BTCUSDT": {
+     "net": 879.889953105947,
+     "funding": 1444.2502663697778,
+     "basis": 19.13923412105443,
+     "fees": 583.4995473848852,
+     "trades": 3,
+     "time_in_market": 0.3210263835263835
+    },
+    "ETHUSDT": {
+     "net": 130.76147861918332,
+     "funding": 727.0437391664925,
+     "basis": 16.414098136404018,
+     "fees": 612.6963586837132,
+     "trades": 3,
+     "time_in_market": 0.1537966537966538
+    },
+    "SOLUSDT": {
+     "net": -331.2642038169536,
+     "funding": 716.2236185526543,
+     "basis": 151.1352154143316,
+     "fees": 1198.6230377839395,
+     "trades": 6,
+     "time_in_market": 0.17567567567567569
+    },
+    "XRPUSDT": {
+     "net": 845.5669721078082,
+     "funding": 1535.993949322418,
+     "basis": 69.38306866229742,
+     "fees": 759.8100458769072,
+     "trades": 4,
+     "time_in_market": 0.2876447876447876
+    },
+    "DOGEUSDT": {
+     "net": 736.2120926999768,
+     "funding": 1839.2818919477536,
+     "basis": 86.65882199411544,
+     "fees": 1189.7286212418921,
+     "trades": 6,
+     "time_in_market": 0.36743886743886744
+    }
+   },
+   "n_days": 518,
+   "evaluate": {
+    "excess_sharpe": 1.5739572272602829,
+    "cagr": 0.0021975049329181484,
+    "excess_ann": 0.002196075015660557,
+    "maxdd": -0.0032971648447399637,
+    "p_mean_excess_gt_0": 0.88075,
+    "dsr": 0.9105501450765476,
+    "n_trials": 118,
+    "benchmark_excess_sharpe": {
+     "BTC_buy_hold": -0.6467925147223108
+    },
+    "subperiods_excess_ann": {
+     "2025-07-01..2025-12-20": 0.008467348206071021,
+     "2025-12-21..2026-06-11": -0.001323824408733406,
+     "2026-06-12..2026-11-30": -0.0005712951094606913
+    },
+    "double_cost_excess_ann": -0.0020101004657761203,
+    "gates": {
+     "1_net_positive": true,
+     "2a_bootstrap_p_ge_95": false,
+     "2b_dsr_ge_95": false,
+     "3a_sharpe_ge_benchmark": true,
+     "3b_maxdd_le_25": true,
+     "4a_subperiods_2of3": false,
+     "4b_double_cost_positive": false
+    },
+    "passes_all": false,
+    "n_days": 518,
+    "window": [
+     "2025-07-01",
+     "2026-11-30"
+    ]
+   },
+   "tbill_info": {
+    "excess_vs_tbill_ann": -0.035724388373290575,
+    "excess_vs_tbill_sharpe": -25.987232665199897,
+    "tbill_ann": 0.03792046338895112
+   }
+  }
+ }
+}

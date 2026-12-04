@@ -1,0 +1,49 @@
+{
+ "stage": "train",
+ "n_candidati_oos": 24415,
+ "accordo_segno_previsione_realta": 0.502,
+ "righe": [
+  {
+   "variante": "modello (>= +0,10%)",
+   "n": 2943,
+   "exp_net_pct": -0.109,
+   "win_rate": 0.361,
+   "profit_factor": 0.857,
+   "p_exp_gt_0": 0.005,
+   "dsr": 0.0
+  },
+  {
+   "variante": "modello senza soglia (info)",
+   "n": 5248,
+   "exp_net_pct": -0.131,
+   "win_rate": 0.349,
+   "profit_factor": 0.819,
+   "p_exp_gt_0": 0.0
+  },
+  {
+   "variante": "direzione originale del bot",
+   "n": 5248,
+   "exp_net_pct": -0.158,
+   "win_rate": 0.347,
+   "profit_factor": 0.789,
+   "p_exp_gt_0": 0.0
+  },
+  {
+   "variante": "direzione sempre opposta",
+   "n": 5248,
+   "exp_net_pct": -0.178,
+   "win_rate": 0.347,
+   "profit_factor": 0.755,
+   "p_exp_gt_0": 0.0
+  },
+  {
+   "variante": "direzione casuale",
+   "n": 5248,
+   "exp_net_pct": -0.121,
+   "win_rate": 0.358,
+   "profit_factor": 0.832,
+   "p_exp_gt_0": 0.0
+  }
+ ],
+ "passes": false
+}

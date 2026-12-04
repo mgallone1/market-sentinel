@@ -1,0 +1,87 @@
+{
+ "name": "H1b_tsmom_monthly_long_only_gross1",
+ "holdout_1991_2005": {
+  "excess_sharpe": 1.1853061879534552,
+  "cagr": 0.10566396324100746,
+  "excess_ann": 0.06373986392934976,
+  "maxdd": -0.14367360456609313,
+  "p_mean_excess_gt_0": 1.0,
+  "dsr": 0.9877195166199172,
+  "n_trials": 118,
+  "benchmark_excess_sharpe": {
+   "VFINX_buy_hold": 0.49734841062334445,
+   "equal_weight_universe": 0.6813231605047104
+  },
+  "subperiods_excess_ann": {
+   "1991-01-01..1995-12-31": 0.0723489658761036,
+   "1996-01-01..2000-12-31": 0.04924482327287051,
+   "2001-01-01..2005-12-31": 0.0696323996520612
+  },
+  "double_cost_excess_ann": 0.06225793985576129,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": true,
+   "2b_dsr_ge_95": true,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": true,
+   "4a_subperiods_2of3": true,
+   "4b_double_cost_positive": true
+  },
+  "passes_all": true,
+  "n_days": 3914,
+  "window": [
+   "1991-01-01",
+   "2005-12-30"
+  ],
+  "max_gross_used": 1.0615357790361608
+ },
+ "selection_2006_2026": {
+  "excess_sharpe": 0.6440113530074612,
+  "cagr": 0.061559037285855656,
+  "excess_ann": 0.04493368971679171,
+  "maxdd": -0.13890560778618954,
+  "p_mean_excess_gt_0": 0.9995,
+  "dsr": 0.5716017815972354,
+  "n_trials": 118,
+  "benchmark_excess_sharpe": {
+   "SPY_buy_hold": 0.53270915628643,
+   "equal_weight_universe": 0.5706887247402843
+  },
+  "subperiods_excess_ann": {
+   "2006-01-01..2012-12-31": 0.05363117421087908,
+   "2013-01-01..2019-12-31": 0.03687079868356733,
+   "2020-01-01..2026-12-31": 0.04453411149557946
+  },
+  "double_cost_excess_ann": 0.04312268117850122,
+  "gates": {
+   "1_net_positive": true,
+   "2a_bootstrap_p_ge_95": true,
+   "2b_dsr_ge_95": false,
+   "3a_sharpe_ge_benchmark": true,
+   "3b_maxdd_le_25": true,
+   "4a_subperiods_2of3": true,
+   "4b_double_cost_positive": true
+  },
+  "passes_all": false,
+  "n_days": 5379,
+  "window": [
+   "2006-01-03",
+   "2026-12-04"
+  ],
+  "max_gross_used": 1.0443094025621114
+ },
+ "fresh_1986_1990": {
+  "start": "1985-12-20",
+  "excess_ann": -0.004998305093103642,
+  "excess_sharpe": -0.05441411044533923,
+  "n_days": 1312,
+  "n_assets_at_start": 9,
+  "sign_ok": false
+ },
+ "passes_all": false,
+ "gates": {
+  "1991_2005": true,
+  "2006_2026": false,
+  "1986_1990_sign": false
+ }
+}
