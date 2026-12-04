@@ -35,7 +35,7 @@ import json
 import math
 import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -363,6 +363,8 @@ class V2Variant:
     tm: bool = False
     allocator: bool = False
     metagate: bool = False
+    drop_engines: tuple = ()                       # motori esclusi (solo per gli esperimenti sulle uscite)
+    exit_kw: dict = field(default_factory=dict)    # override dei parametri del gestore uscite del bot
 
 
 V2_VARIANTS = {
@@ -372,6 +374,20 @@ V2_VARIANTS = {
     "alloc": V2Variant("alloc", tm=True, allocator=True),
     "full": V2Variant("full", tm=True, allocator=True, metagate=True),
 }
+
+# ---- Esperimenti sulle uscite e sui motori (pre-registrati: 5 prove, nessun'altra).
+# Tutte su "proxy" (copre l'intero periodo), senza filtri extra, per isolare l'effetto di uscite e motori.
+_NO_MACRO = {"macro_close_thresh": -1e9}                       # il Macro Shield non chiude mai
+_WIDE_TRAIL = {"early_be_trigger_pct": 1.0, "trail_arm_pct": 1.5, "trail_gap_pct": 0.9}
+EXIT_EXPERIMENTS = {
+    "x_nomacro": V2Variant("x_nomacro", mode="proxy", exit_kw=dict(_NO_MACRO)),
+    "x_wide": V2Variant("x_wide", mode="proxy", exit_kw=dict(_WIDE_TRAIL)),
+    "x_nomacro_wide": V2Variant("x_nomacro_wide", mode="proxy", exit_kw={**_NO_MACRO, **_WIDE_TRAIL}),
+    "x_noliq": V2Variant("x_noliq", mode="proxy", drop_engines=("LIQUIDITY_SWEEP_MR",)),
+    "x_noliq_nomacro_wide": V2Variant("x_noliq_nomacro_wide", mode="proxy", drop_engines=("LIQUIDITY_SWEEP_MR",),
+                                      exit_kw={**_NO_MACRO, **_WIDE_TRAIL}),
+}
+V2_VARIANTS.update(EXIT_EXPERIMENTS)
 
 
 def _ctx_parts(side, macro, atr_pct, rome_hour, engine) -> Tuple[str, ...]:
@@ -399,6 +415,8 @@ def simulate_v2(signals: pd.DataFrame, bear_shadows: pd.DataFrame, data: Dict[st
     sq_i = 0
 
     sig = signals[signals["mode"] == var.mode].sort_values(["ts", "symbol"])
+    if var.drop_engines:
+        sig = sig[~sig["engine"].isin(var.drop_engines)]
     sig_by_t: Dict[pd.Timestamp, List[dict]] = {}
     for r in sig.to_dict("records"):
         sig_by_t.setdefault(r["ts"], []).append(r)
@@ -554,14 +572,16 @@ def simulate_v2(signals: pd.DataFrame, bear_shadows: pd.DataFrame, data: Dict[st
                 return {"status": "closed"}
 
             ev: List[str] = []
+            exit_args = {"macro_close_thresh": -0.10, "enable_time_stop": True, "early_be_lock_pct": 0.30,
+                         "close_if_stop_through": True}
+            exit_args.update(var.exit_kw)
             tb._apply_dynamic_ratchet_and_exits(
                 broker="BYBIT", symbol=sym, side_norm=p.side, entry_price=p.entry_px, current_price=float(c),
                 current_sl=p.sl_px, pnl_pct=pnl_pct, unrealized_usd=pnl_pct * p.notional / 100.0,
                 notional_usd=p.notional, atr_pct=atr_now, macro_bias=mbias, stage_map=p.stage,
                 update_sl_fn=_upd, close_fn=_close, bar_minutes=15, adaptive_params=None,
-                notification_events=ev, macro_close_thresh=-0.10, peak_state_map=p.peak,
-                now_epoch=t_close.timestamp(), enable_time_stop=True, early_be_lock_pct=0.30,
-                close_if_stop_through=True,
+                notification_events=ev, peak_state_map=p.peak,
+                now_epoch=t_close.timestamp(), **exit_args,
             )
             if res.get("close"):
                 txt = (ev[0] if ev else "").upper()
@@ -842,9 +862,36 @@ def report(start: str, end: str) -> None:
     (OUT / "results.json").write_text(json.dumps(res, indent=1, default=str))
 
 
+SPLIT = pd.Timestamp("2025-07-01", tz="UTC")   # selezione: prima; verifica: da qui in poi (fissato in anticipo)
+
+
+def _window_row(name: str, tr: pd.DataFrame) -> Dict[str, Any]:
+    if tr.empty:
+        return {"variante": name, "n": 0}
+    r = tr["net_ret"]
+    wins, loss = r[r > 0].sum(), -r[r <= 0].sum()
+    b = bootstrap(tr)
+    return {"variante": name, "n": len(tr), "exp_net_pct": round(float(r.mean()) * 100, 3),
+            "exp_R": round(float(tr["r"].mean()), 3), "win_pct": round(float((r > 0).mean()) * 100, 1),
+            "profit_factor": round(float(wins / loss), 3) if loss > 0 else None,
+            "p_exp_gt_0": b.get("p_expectancy_gt_0")}
+
+
+def exit_experiments(stage: str, names: List[str]) -> None:
+    """stage=train: solo il periodo di selezione (prima di SPLIT). stage=holdout: solo la verifica (da SPLIT)."""
+    rows = []
+    for name in names:
+        tr = pd.read_csv(OUT / f"trades_{name}.csv.gz", parse_dates=["entry_t", "exit_t"])
+        et = pd.to_datetime(tr["entry_t"], utc=True)
+        tr = tr[et < SPLIT] if stage == "train" else tr[et >= SPLIT]
+        rows.append(_window_row(name, tr))
+    print(f"== {stage} ==")
+    print(pd.DataFrame(rows).to_string(index=False))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["signals", "simulate", "metagate", "report"])
+    ap.add_argument("cmd", choices=["signals", "simulate", "metagate", "report", "exits_train", "exits_holdout"])
     ap.add_argument("--start", default="2024-01-01")
     ap.add_argument("--end", default="2026-11-30")
     ap.add_argument("--symbols", default=",".join(SYMBOLS))
@@ -861,6 +908,8 @@ def main(argv=None):
                 print("fatto", v, flush=True)
     elif a.cmd == "metagate":
         train_metagate(a.start, a.end)
+    elif a.cmd in ("exits_train", "exits_holdout"):
+        exit_experiments("train" if a.cmd == "exits_train" else "holdout", a.variants.split(","))
     else:
         report(a.start, a.end)
 
