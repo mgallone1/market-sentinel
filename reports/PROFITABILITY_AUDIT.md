@@ -337,3 +337,14 @@ Fino ad allora: **bot solo in demo/paper**, con i fix applicati (che riducono i 
 - Il SL viene controllato prima del TP dentro la barra. È una scelta prudente, ma il TP si raggiunge solo 294 volte, quindi l'effetto è trascurabile.
 
 Il report va rigenerato a ogni cambio di regole (`STRATEGY_RULESET_VERSION`).
+
+## Aggiornamento: funding carry (short perp + long spot, senza indovinare la direzione)
+Regola già esistente, nessun fit: BTC/ETH/SOL/XRP/DOGE, entra se funding medio 9 print > 10% annuo, esce < 3%, nessuna leva. Dati Bybit; **funding stimato** con la formula Bybit (l'API storica è bloccata). 2 prove (taker, maker). Selezione prima del 2025-07-01, conferma dopo.
+
+| | Selezione (ott 2023 – giu 2025) | Conferma (lug 2025 – nov 2026) |
+|---|---|---|
+| Taker, rendimento | +14,3% (≈ +8% annuo), P(>0) 100% | −0,01%, P(>0) 46% |
+| Maker, rendimento | +15,1%, P(>0) 100% | +0,35%, P(>0) 90% (sotto la soglia 95%) |
+| Tempo in posizione | 45% | 13% |
+
+Verdetto: **non confermato**. Il carry guadagnava quando il funding era alto (mercato rialzista 2023-24); dopo luglio 2025 il funding è sceso sotto la soglia quasi sempre e le commissioni d'ingresso/uscita si mangiano il poco incassato. Limiti: funding stimato, non ufficiale; nessuna leva, nessun rischio di liquidazione modellato. File: `quant/research/funding_carry_check.py`, `reports/funding_carry/`.
